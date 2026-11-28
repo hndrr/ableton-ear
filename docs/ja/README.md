@@ -13,6 +13,23 @@ Ableton Live を操作するエージェントが、編集した結果を実際�
 
 録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
+## Producer Pal 公式の音声スキルとの違い
+
+Producer Pal には音声を扱う補助スキルが2つあります。`ableton-export-audio` は Live から音声を書き出し、`ableton-analyze-audio` は既存の音声ファイルを Gemini に送って評価を返します。[公式の書き出しスキル](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-export-audio/SKILL.md) · [公式の解析スキル](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-analyze-audio/SKILL.md)
+
+| 観点 | `ableton-ear` | Producer Pal 公式の書き出し・解析スキル |
+| --- | --- | --- |
+| 音の取り出し方 | Core Audio Process Tap で Live のステレオ出力をリアルタイムに録音し、16-bit PCM WAV に保存します。 | AppleScript で Live 12 の「オーディオ／ビデオをエクスポート」ダイアログを操作し、MP3 に書き出します。 |
+| 範囲と所要時間 | Live で再生している音を指定秒数分録ります。6 秒分なら約 6 秒の再生時間がかかります。 | 個別トラックや Session クリップでも、アレンジメント全体の長さで書き出すため、無音を含む場合があります。オフライン書き出しは再生より短時間で終わることがあります。 |
+| 画面と権限 | macOS のシステムオーディオ録音権限を使います。録音はバックグラウンドで行い、Live の UI 言語やショートカットに依存しません。 | macOS のアクセシビリティ権限を使い、Live を最前面にして実行します。英語 UI と既定のショートカットが前提です。 |
+| 試聴と計測 | ピーク、RMS、クレストファクター、6 帯域のエネルギーをローカルで計測します。Antigravity の `read_file` が WAV を音声入力として扱える場合は、Gemini API キーなしで試聴できます。`listen.py` で Gemini 経由の試聴もできます。 | 書き出し自体に API キーは不要です。解析スキルは Gemini API キーを使って音声を送り、音色やミックスの評価を返します。 |
+
+- **制作中の音色やミックスの確認**には `ableton-ear` を使います。ソロにしたトラックやマスターを数秒ずつ録り、編集後に同じ箇所を聴き直せます。
+- **アレンジメント全体を確認用の MP3 にする**場合は `ableton-export-audio` を使います。書き出した音を Gemini で評価するなら `ableton-analyze-audio` を組み合わせます。
+- **小節範囲を指定した WAV や、24-bit などの納品用ファイル**には Live の手動エクスポートを使います。ダイアログで開始位置、長さ、PCM 形式を指定できます。所要時間はセットによって異なり、外部機器を経由する場合はリアルタイムで処理されることがあります。[Ableton Live の書き出しマニュアル](https://www.ableton.com/en/live-manual/12/managing-files-and-sets/#exporting-audio-and-video)
+
+公式の音声スキルは `producer-pal-all-skills.zip` に含まれ、`ableton-ear` と併用できます。[補助スキルの導入手順とダウンロード](https://producer-pal.org/guide/skills#companion-skills)
+
 ## Antigravity に組み込む
 
 録音には macOS 14.2 以降と Ableton Live、ビルドには Xcode Command Line Tools または Xcode（macOS 14.2 以降の SDK）が必要です。Python スクリプトを使う場合は Python 3.11 以降を用意します。

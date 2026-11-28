@@ -13,6 +13,23 @@ ableton-ear lets an agent hear Ableton Live playback and verify its edits. The a
 
 The recorder uses macOS Core Audio Process Tap. It captures Live's audio without a virtual audio driver or changes to the Live Set for recording. [Apple's Core Audio Tap documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
+## Comparison with Producer Pal's audio skills
+
+Producer Pal provides two companion skills for this workflow. `ableton-export-audio` renders audio from Live. `ableton-analyze-audio` sends an existing audio file to Gemini for feedback. [Official export skill](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-export-audio/SKILL.md) · [Official analysis skill](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-analyze-audio/SKILL.md)
+
+| | `ableton-ear` | Producer Pal export and analysis skills |
+| --- | --- | --- |
+| Audio capture | Uses Core Audio Process Tap to record Live's stereo output in real time as 16-bit PCM WAV. | Uses AppleScript to control the Export Audio/Video dialog in Live 12 and render an MP3. |
+| Range and time | Captures the current playback for the requested duration. A six-second check takes about six seconds of playback. | Renders the full arrangement length, even for a single track or Session clip. The MP3 can include silence. Offline rendering can finish faster than playback. |
+| UI and permissions | Uses macOS system audio recording permission. Capture runs in the background, independent of Live's UI language and keyboard shortcuts. | Uses macOS Accessibility permission. Live stays in the foreground, and the script assumes the English UI and default shortcuts. |
+| Listening and measurements | Measures peak, RMS, crest factor, and six-band energy locally. When Antigravity's `read_file` provides WAV audio input, the agent can listen without a Gemini API key. The optional `listen.py` uses Gemini. | Export needs no API key. The analysis skill uses a Gemini API key to send the file and get qualitative feedback. |
+
+- **Check a sound during editing.** Use `ableton-ear` to capture a few seconds of a soloed track or the mix, then repeat the check after an edit.
+- **Render a whole-arrangement MP3 for review.** Use `ableton-export-audio`. Use `ableton-analyze-audio` if you want Gemini feedback on the rendered file.
+- **Deliver a WAV with a precise bar range or a specific bit depth such as 24-bit.** Use Live's Export Audio/Video dialog to set the render start, length, and PCM format. Rendering time depends on the Set, and routing through external hardware can require real-time rendering. [Ableton Live export manual](https://www.ableton.com/en/live-manual/12/managing-files-and-sets/#exporting-audio-and-video)
+
+You can install both Producer Pal audio skills alongside `ableton-ear` using Producer Pal's `producer-pal-all-skills.zip`. [Producer Pal companion skills and download](https://producer-pal.org/guide/skills#companion-skills)
+
 ## Set up Antigravity
 
 Recording requires macOS 14.2 or later and Ableton Live. Building the recorder requires Xcode Command Line Tools or Xcode with a macOS 14.2 or later SDK. Use Python 3.11 or later for the Python examples.
