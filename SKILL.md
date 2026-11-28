@@ -1,11 +1,11 @@
 ---
 name: ableton-ear
-description: Capture stereo audio from Ableton Live on macOS and audition individual tracks or the master mix. Use with Producer Pal when arranging, designing sounds, or checking timbre, rhythm, and mix balance.
+description: Audition Ableton Live playback while editing with Producer Pal. Use when choosing or verifying changes to timbre, rhythm, arrangement, or mix balance. Captures stereo audio from individual tracks or the master mix on macOS.
 ---
 
-# ableton-ear (Listen to Ableton Live)
+# ableton-ear
 
-Never guess synth presets, drum timbres, or mix balance blind when working in Ableton Live. Use `ableton-ear` alongside Producer Pal to capture actual audio from `com.ableton.live` and **listen to it directly**.
+Use the recorded audio to decide what to change in Ableton Live and to verify how your edits sound.
 
 ## Prerequisites
 
@@ -16,7 +16,7 @@ Never guess synth presets, drum timbres, or mix balance blind when working in Ab
 
 Run `./build.sh` from the folder containing this skill if `build/ableton-ear` is missing or was built for a different CPU architecture. Run the commands below from that same folder.
 
-## Standard Listen-Verify Workflow (Antigravity Native — No API Key Needed)
+## Audition a section
 
 1. **Choose what to audition** using Producer Pal. Record the prior solo settings before changing them.
    - Single track check: `ppal-update-track(path="t0", solo=true)` (or compare 2 tracks: solo Vocal + Track X)
@@ -33,18 +33,15 @@ Run `./build.sh` from the folder containing this skill if `build/ableton-ear` is
 4. **Stop playback & restore solo state**:
    - `ppal-playback(action="stop")`
    - Restore the prior solo settings for each track you changed, including when recording fails.
-5. **Listen and analyze**:
-   - Use the WAV path printed in step 3 with `read_file` if it provides audio input in your Antigravity environment. If needed, ask the user to attach the WAV in Antigravity. Report when your assessment is based on measurements alone.
-   - Run `python3 ./scripts/analyze.py <wav-path>` with that same path for peak, RMS, crest factor, and six-band spectral energy balance.
-6. **Evaluate the mix**:
-   - Check for muddiness (excess 150–400 Hz), harsh metallic/chiptune highs, Lo-Fi noise hiss, rhythm/groove clash against the vocal, or overpowered drums.
-   - Fix any flaws you hear, re-capture to verify, and only then present the result.
+5. **Listen to the recording and check the requested detail.**
+   - Pass the printed WAV path to an audio-capable tool. In Antigravity, use `read_file` when it provides audio input. Use the Gemini route below if it is set up for the session.
+   - Run `python3 ./scripts/analyze.py <wav-path>` for peak, RMS, crest factor, and six-band spectral energy balance when those measurements help. If you can only run the measurements, say so in your assessment.
+6. **Verify any edits.** Capture the same section again after making a change. Listen for the intended difference and report what you heard.
 
-## Standalone CLI Mode (Outside Antigravity)
+## Audition through Gemini
 
-With the dependencies from `requirements.txt` installed, run the following to send the audio to the Gemini API for review.
+When the session is set up to use the Gemini API, pass the WAV you just captured to the helper. It sends the audio to Gemini and returns the assessment on stdout. The environment needs the dependencies from `requirements.txt` and a Gemini API key.
 
 ```bash
-export GEMINI_API_KEY="your-api-key"
-python3 ./scripts/listen.py --duration 6 --model gemini-4-hydrogen
+python3 ./scripts/listen.py --file /path/to/capture.wav
 ```
