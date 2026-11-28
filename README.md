@@ -1,6 +1,6 @@
 # ableton-ear
 
-Ableton Live を操作するエージェントが、編集した結果を実際の音で確かめるためのツールです。Producer Pal で再生位置やソロを操作し、ableton-ear で録ったトラックやマスターの音をエージェントに渡します。エージェントはその音を聴いて、音色、リズムの噛み合い、ミックスのバランスを判断できます。
+Ableton Live を操作するエージェントが、編集した結果を実際の音で確かめるためのツールです。Producer Pal で再生位置やソロを操作し、ableton-ear で録ったトラックやマスターの音をエージェントに渡します。エージェントはその音を聴いて、音色、リズムの噛み合い、ミックスのバランスを判断できます。[Producer Pal 公式サイト](https://producer-pal.org/) · [Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
 
 ## エージェントの作業の流れ
 
@@ -14,6 +14,8 @@ Ableton Live を操作するエージェントが、編集した結果を実際�
 ## Antigravity に組み込む
 
 録音には macOS 14.2 以降と Ableton Live、ビルドには Xcode Command Line Tools または Xcode（macOS 14.2 以降の SDK）が必要です。Python スクリプトを使う場合は Python 3.11 以降を用意します。
+
+先に Producer Pal を Antigravity に接続します。Ableton Live 側の要件と接続手順は Producer Pal の公式ガイドにあります。[Producer Pal の Antigravity 導入ガイド](https://producer-pal.org/installation/antigravity)
 
 リポジトリのフォルダで次を実行すると、Producer Pal と併用できるグローバルスキルとして配置されます。[Antigravity のスキル配置ガイド](https://antigravity.google/docs/skills)
 

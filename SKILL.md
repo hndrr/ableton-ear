@@ -10,6 +10,7 @@ Use the recorded audio to decide what to change in Ableton Live and to verify ho
 ## Prerequisites
 
 - macOS 14.2 or later and Ableton Live
+- Producer Pal connected to Ableton Live. [Producer Pal installation guide](https://producer-pal.org/installation)
 - Xcode Command Line Tools or Xcode to build the recorder
 - Python 3 to run the optional DSP analysis
 - macOS system audio recording permission for the app running the recorder
