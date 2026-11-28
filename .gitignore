@@ -1,0 +1,27 @@
+# Local build output
+/build/
+*.dSYM/
+
+# Python
+__pycache__/
+*.py[cod]
+/.venv/
+
+# Local configuration
+.DS_Store
+.env
+.env.*
+.envrc
+
+# Recordings and Ableton session files
+*.wav
+*.mp3
+*.aif
+*.aiff
+*.flac
+*.m4a
+*.ogg
+*.aac
+*.opus
+*.als
+*.asd
