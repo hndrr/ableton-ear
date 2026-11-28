@@ -22,12 +22,22 @@ EAR_BIN = SCRIPT_DIR.parent / "build" / "ableton-ear"
 ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 
 DEFAULT_PROMPT = (
-    "あなたはプロの音楽プロデューサー兼ミキシングエンジニアです。"
-    "添付の音声を実際に耳で聴いて、以下の観点で率直かつ具体的に日本語で評価してください。\n"
-    "1. 音色の質感（安っぽさ・ピコピコ感・太鼓っぽさ・Lo-Fiノイズの有無）\n"
-    "2. 周波数バランス（籠り・低域の濁り・耳障りな高域の有無）\n"
-    "3. リズム・グルーヴの噛み合い（ボーカルや他パートとのズレ・スカスカ感・主張しすぎ）\n"
-    "4. 改善するための具体的なアクション（トラック音量、EQ帯域、音源・パターン変更案）"
+    "Listen to the attached clip and give a concise assessment in English "
+    "to help an agent make or verify an edit in Ableton Live. "
+    "If the audio is unavailable or too limited to assess, say what a new capture would need to show.\n\n"
+    "What works\n"
+    "Describe what is working musically or sonically and worth preserving.\n\n"
+    "What you hear\n"
+    "Focus on the few details that matter most in this clip, such as timbre, dynamics, "
+    "tonal balance, masking between parts, or groove. "
+    "Describe where each detail occurs, using approximate timestamps or recurring patterns when helpful. "
+    "Use any DSP measurements as supporting context. Label possible causes as hypotheses "
+    "and say what remains uncertain from this clip.\n\n"
+    "What to try\n"
+    "When a change would help, suggest up to three changes or diagnostic tests in priority order. "
+    "Tie each step to an audible observation, specify what to try in Ableton Live, "
+    "and say what to listen for when replaying the same section. "
+    "If the clip already works, say so."
 )
 
 
@@ -100,7 +110,7 @@ def ask_gemini(audio_path: Path, prompt: str, model: str, dsp_summary: str) -> s
 
     full_prompt = prompt
     if dsp_summary:
-        full_prompt = f"{prompt}\n\n[参考: DSP計測値]\n{dsp_summary}"
+        full_prompt = f"{prompt}\n\n[DSP measurements]\n{dsp_summary}"
 
     client = genai.Client()
 

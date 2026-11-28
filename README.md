@@ -1,38 +1,40 @@
 # ableton-ear
 
-Ableton Live を操作するエージェントが、編集した結果を実際の音で確かめるためのツールです。Producer Pal で再生位置やソロを操作し、ableton-ear で録ったトラックやマスターの音をエージェントに渡します。エージェントはその音を聴いて、音色、リズムの噛み合い、ミックスのバランスを判断できます。[Producer Pal 公式サイト](https://producer-pal.org/) · [Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
+English · [日本語](docs/ja/README.md)
 
-## エージェントの作業の流れ
+ableton-ear lets an agent hear Ableton Live playback and verify its edits. The agent uses Producer Pal to set the playback position and solo tracks, then records the selected track or master mix to check timbre, timing, and mix balance. [Producer Pal website](https://producer-pal.org/) · [Producer Pal on GitHub](https://github.com/adamjmurray/producer-pal)
 
-1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
-2. ableton-ear で数秒間の音を WAV に録音し、変更したソロ設定を元に戻します。
-3. 録音を聴き、必要に応じてピークや RMS、帯域ごとの DSP 計測値も参照します。
-4. 編集を加えた場合は同じ区間を録り直し、狙った変化が実際の音に出たか確かめます。
+## How the agent uses it
 
-録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
+1. Use Producer Pal to select the tracks and section to audition, then start playback.
+2. Capture a few seconds of audio as a WAV file and restore any solo settings you changed.
+3. Listen to the recording. Check peak, RMS, and band energy when they help answer the question.
+4. After an edit, capture the same section and listen again to verify the change.
 
-## Antigravity に組み込む
+The recorder uses macOS Core Audio Process Tap. It captures Live's audio without a virtual audio driver or changes to the Live Set for recording. [Apple's Core Audio Tap documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
-録音には macOS 14.2 以降と Ableton Live、ビルドには Xcode Command Line Tools または Xcode（macOS 14.2 以降の SDK）が必要です。Python スクリプトを使う場合は Python 3.11 以降を用意します。
+## Set up Antigravity
 
-先に Producer Pal を Antigravity に接続します。Ableton Live 側の要件と接続手順は Producer Pal の公式ガイドにあります。[Producer Pal の Antigravity 導入ガイド](https://producer-pal.org/installation/antigravity)
+Recording requires macOS 14.2 or later and Ableton Live. Building the recorder requires Xcode Command Line Tools or Xcode with a macOS 14.2 or later SDK. Use Python 3.11 or later for the Python examples.
 
-リポジトリのフォルダで次を実行すると、Producer Pal と併用できるグローバルスキルとして配置されます。[Antigravity のスキル配置ガイド](https://antigravity.google/docs/skills)
+Connect Producer Pal to Antigravity first. Its guide covers the Ableton Live requirements and connection steps. [Producer Pal setup for Antigravity](https://producer-pal.org/installation/antigravity)
+
+Run these commands from the repository root to install ableton-ear as a global Antigravity skill. [Antigravity skill locations](https://antigravity.google/docs/skills)
 
 ```sh
 skill_dir="$HOME/.gemini/config/skills/ableton-ear"
 mkdir -p "$skill_dir/src" "$skill_dir/scripts"
-cp SKILL.md build.sh requirements.txt "$skill_dir/"
+cp SKILL.md build.sh requirements.txt LICENSE "$skill_dir/"
 cp src/Info.plist src/main.swift "$skill_dir/src/"
 cp scripts/analyze.py scripts/listen.py "$skill_dir/scripts/"
 (cd "$skill_dir" && ./build.sh)
 ```
 
-Antigravity で `/ableton-ear` を呼び出すか、Producer Pal を使った編集とあわせて実音の確認を頼みます。Antigravity で WAV を直接聴ける環境なら、スキルはその音声入力を使います。エージェントが実行する手順は [SKILL.md](SKILL.md) にあります。
+In Antigravity, invoke `/ableton-ear` or ask the agent to verify how its Producer Pal edits sound. When the session supports WAV input, the agent can listen to the recording directly. [Agent instructions](SKILL.md)
 
-## Gemini API を経由して試聴する
+## Audition through Gemini
 
-Gemini API を使う構成では、`scripts/listen.py` が WAV などを API に送り、評価を標準出力でエージェントに返します。エージェントの実行環境で Python の依存関係を入れ、API キーを環境変数に設定します。
+In a session configured to use the Gemini API, `scripts/listen.py` sends the audio to Gemini and returns the assessment to the agent on stdout. Install the Python dependencies and set the API key in the agent's environment.
 
 ```sh
 python3 -m venv .venv
@@ -41,38 +43,42 @@ python3 -m pip install -r requirements.txt
 export GEMINI_API_KEY="YOUR_API_KEY"
 ```
 
-エージェントが Live を再生中なら、録音と試聴を一度に実行できます。
+While Live is playing, the agent can capture and audition a section in one command.
 
 ```sh
 python3 ./scripts/listen.py --duration 6
 ```
 
-既に録った WAV や MP3 を評価する場合は `--file` で渡します。`--prompt` で確認したい点を指定できます。この使い方では Swift のビルドは不要です。
+Use `--file` with an existing WAV or MP3. This mode runs without building the Swift recorder. The default assessment is in English. Use `--prompt` to supply your own instructions, including the response language.
 
 ```sh
-python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカルのタイミングや音量バランスを確認して"
+python3 ./scripts/listen.py --file ./capture.wav --prompt "Check the timing and level balance between the drums and vocals."
 ```
 
-既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
+The default model is `gemini-4-hydrogen`. Use `--model` to select another model and `--output` to save a WAV when capturing live audio. [Gemini audio input guide](https://aistudio.google.com/docs/audio)
 
-## 録音と解析の動作確認
+## Check recording and analysis
 
-エージェントへの組み込み前に、クローンしたフォルダで録音と解析を確認できます。開発ツールが未インストールの場合は `xcode-select --install` を実行してください。
+Run these commands from the repository root to check the recording and analysis tools before integrating them with an agent. Run `xcode-select --install` first if you need the command-line tools.
 
 ```sh
 ./build.sh
 ./build/ableton-ear --list
-# Live で再生しながら実行
+# Run while Live is playing
 ./build/ableton-ear --duration 6 --output capture.wav
 python3 ./scripts/analyze.py capture.wav
 ```
 
-録音の保存先には新しいファイル名を指定します。初回に macOS がシステムオーディオの録音許可を求めたら、実行元のアプリに許可を与えてください。無音の場合は録音権限と Live の再生状態を確認します。録音中もスピーカーやヘッドホンから音が出ます。
+Use a new filename for the recording. If macOS prompts for system audio recording permission, grant it to the app running the recorder. If the WAV is silent, check that permission and confirm Live is playing. Playback remains audible through your speakers or headphones while recording.
 
-`--process` でバンドル ID の一部を指定すると別のアプリを、`--all` を指定するとシステムオーディオ全体を録音できます。`analyze.py` は 16-bit PCM WAV のピーク、RMS、クレストファクター、6 帯域の周波数バランスを表示します。
+Use `--process` with part of a bundle ID to capture another app, or `--all` to capture system-wide audio. `analyze.py` reports peak, RMS, crest factor, and the energy balance across six frequency bands for 16-bit PCM WAV files.
 
-## ディレクトリ構成
+## Repository layout
 
-- `src/` に録音 CLI の Swift ソースと録音許可の設定があります。
-- `scripts/` にローカル解析用の `analyze.py` と Gemini API 用の `listen.py` があります。
-- `build/` はビルド時に作られ、macOS 用の実行ファイル `ableton-ear` が入ります。
+- `src/` contains the Swift recorder and its audio recording permission description.
+- `scripts/` contains the local WAV analyzer and the Gemini helper.
+- `build/` is generated by the build and contains the macOS executable `ableton-ear`.
+
+## License
+
+MIT. [License text](LICENSE)
