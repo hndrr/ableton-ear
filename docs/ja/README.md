@@ -7,9 +7,9 @@ Ableton Live を操作するエージェントが、編集した結果を実際�
 ## エージェントの作業の流れ
 
 1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
-2. ableton-ear で数秒間の音を WAV に録音し、変更したソロ設定を元に戻します。
-3. 録音を聴き、必要に応じてピークや RMS、帯域ごとの DSP 計測値も参照します。
-4. 編集を加えた場合は同じ区間を録り直し、狙った変化が実際の音に出たか確かめます。
+2. 変更前の音を WAV に録音し、試す設定の元の値を控えます。
+3. Producer Pal で一つだけ変更を試し、同じ区間を録り直します。
+4. 前後を聴き比べ、明確に改善した変更を残します。採用できない場合は、Producer Pal で元の値に戻します。試聴のために変更した設定も復元します。[エージェントの手順](skill.md)
 
 録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -73,6 +73,13 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカ
 ```
 
 既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
+
+A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは `keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は Producer Pal で元の値に戻します。
+
+```sh
+python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
+  --goal "Make the kick more defined without losing bass weight."
+```
 
 ## 録音と解析の動作確認
 
