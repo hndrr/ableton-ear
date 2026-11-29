@@ -7,9 +7,9 @@ ableton-ear lets an agent hear Ableton Live playback and verify its edits. The a
 ## How the agent uses it
 
 1. Use Producer Pal to select the tracks and section to audition, then start playback.
-2. Capture a few seconds of audio as a WAV file and restore any solo settings you changed.
-3. Listen to the recording. Check peak, RMS, and band energy when they help answer the question.
-4. After an edit, capture the same section and listen again to verify the change.
+2. Capture the baseline as a WAV file and note the original value of the setting you want to try.
+3. Apply one change with Producer Pal and capture the same passage again.
+4. Listen to the two recordings and keep the change if it is an audible improvement. Otherwise restore the original value through Producer Pal, then restore the audition settings. [Agent instructions](SKILL.md#run-an-ab-edit-loop)
 
 The recorder uses macOS Core Audio Process Tap. It captures Live's audio without a virtual audio driver or changes to the Live Set for recording. [Apple's Core Audio Tap documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -73,6 +73,13 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "Check the timing and 
 ```
 
 The default model is `gemini-4-hydrogen`. Use `--model` to select another model and `--output` to save a WAV when capturing live audio. [Gemini audio input guide](https://aistudio.google.com/docs/audio)
+
+For an A/B comparison, send two captures of the same passage and name the audible goal. The helper prints a JSON verdict. The agent uses `keep` to retain the change and restores the saved value with Producer Pal after `revert`, `inconclusive`, or a comparison error.
+
+```sh
+python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
+  --goal "Make the kick more defined without losing bass weight."
+```
 
 ## Check recording and analysis
 
