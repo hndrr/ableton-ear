@@ -5,14 +5,15 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import wave
 
 from scripts import listen
 
 
-class CompareWavsTest(unittest.TestCase):
+class ListenTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -20,19 +21,37 @@ class CompareWavsTest(unittest.TestCase):
         self.after = Path(directory.name) / "after.wav"
         self.write_wav(self.before, sample=1000)
         self.write_wav(self.after, sample=2000)
+        self.compare_args = [
+            "--compare", str(self.before), str(self.after),
+            "--goal", "Hear more kick definition", "--no-dsp",
+        ]
 
     @staticmethod
-    def write_wav(path, *, sample, rate=48000):
+    def write_wav(path, *, sample, rate=48000, frames=None):
         with wave.open(str(path), "wb") as clip:
             clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-            clip.writeframes(struct.pack("<h", sample) * (rate // 8))
+            clip.writeframes(struct.pack("<h", sample) * (rate // 8 if frames is None else frames))
 
     def run_comparison(self):
-        with patch("sys.argv", [
-            "listen.py", "--compare", str(self.before), str(self.after),
-            "--goal", "Hear more kick definition", "--no-dsp",
-        ]):
+        with patch("sys.argv", ["listen.py", *self.compare_args]):
             listen.main()
+
+    def cli_error(self, args, *, code=1):
+        with (
+            patch("sys.argv", ["listen.py", *args]),
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(SystemExit) as error,
+        ):
+            listen.main()
+        self.assertEqual(error.exception.code, code)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertNotIn("Traceback", stderr.getvalue())
+        return stderr.getvalue()
+
+    @staticmethod
+    def upload(name):
+        return SimpleNamespace(name=f"files/{name}", uri=f"https://example.invalid/{name}", mime_type="audio/wav")
 
     def test_cli_sends_both_wavs_in_one_request_and_prints_a_json_verdict(self):
         response = {"verdict": "keep", "reason": "The kick attack stands out in B."}
@@ -52,6 +71,126 @@ class CompareWavsTest(unittest.TestCase):
         self.assertIn("candidate", request["input"][3]["text"])
         self.assertEqual(base64.b64decode(request["input"][2]["data"]), self.before.read_bytes())
         self.assertEqual(base64.b64decode(request["input"][4]["data"]), self.after.read_bytes())
+        client.files.upload.assert_not_called()
+        client.files.delete.assert_not_called()
+
+    def test_single_clip_budget_includes_base64_padding_prompt_and_dsp(self):
+        client = Mock()
+        client.interactions.create.return_value.status = "completed"
+        client.interactions.create.return_value.output_text = "Clear kick."
+        client.files.upload.return_value = self.upload("a")
+        encoded = base64.b64encode(self.before.read_bytes()).decode()
+        prompt = "聴いて"
+        budget = len(encoded) + len(json.dumps(prompt, ensure_ascii=False).encode())
+        with patch.object(listen, "gemini_client", return_value=client), patch.object(listen, "INLINE_BUDGET", budget):
+            self.assertEqual(listen.ask_gemini(self.before, prompt, "test", ""), "Clear kick.")
+            request = client.interactions.create.call_args.kwargs
+            self.assertEqual(request["input"][1]["data"], encoded)
+            self.assertNotIn("response_format", request)
+            client.files.upload.assert_not_called()
+            listen.ask_gemini(self.before, prompt, "test", "Peak: -3 dB")
+            content = client.interactions.create.call_args.kwargs["input"]
+            self.assertIn("Peak: -3 dB", content[0]["text"])
+            self.assertEqual(content[1]["uri"], self.upload("a").uri)
+            client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_single_clip_rejects_partial_or_empty_responses(self):
+        for status, text in [("incomplete", "Partial critique"), ("completed", " ")]:
+            client = Mock()
+            client.interactions.create.return_value = SimpleNamespace(status=status, output_text=text)
+            with self.subTest(status=status), patch.object(listen, "gemini_client", return_value=client):
+                error = self.cli_error(["--file", str(self.before), "--no-dsp"])
+                self.assertIn("ERROR: Gemini", error)
+                self.assertNotIn("Partial critique", error)
+
+    def test_single_clip_reports_api_error_and_deletes_its_upload(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a")
+        failure = RuntimeError("private response body")
+        failure.status_code = 429
+        client.interactions.create.side_effect = failure
+        with patch.object(listen, "gemini_client", return_value=client), patch.object(listen, "INLINE_BUDGET", 1):
+            error = self.cli_error(["--file", str(self.before), "--no-dsp"])
+        self.assertIn("HTTP 429", error)
+        self.assertNotIn("private response body", error)
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_default_capture_options_still_apply_outside_comparison_mode(self):
+        with (
+            patch("sys.argv", ["listen.py", "--no-dsp"]),
+            patch.object(listen, "capture_live_audio") as capture,
+            patch.object(listen, "ask_gemini", return_value="Clear kick."),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            listen.main()
+        path, duration, process, capture_all = capture.call_args.args
+        self.assertEqual((duration, process, capture_all), (6.0, "ableton", False))
+        self.assertFalse(path.exists())
+        self.assertIn("Clear kick.", output.getvalue())
+
+    def test_uploads_both_clips_and_pairs_dsp_with_the_correct_recording(self):
+        client = Mock()
+        client.files.upload.side_effect = [self.upload("a"), self.upload("b")]
+        response = {"verdict": "revert", "reason": "A sounds clearer."}
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text=json.dumps(response))
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen, "run_dsp_analysis", side_effect=["File: x\nPeak: -2", "File: y\nPeak: -5"]),
+        ):
+            result = listen.compare_wavs(self.before, self.after, "Clear kick", "test", use_dsp=True)
+        self.assertEqual(result, response)
+        content = client.interactions.create.call_args.kwargs["input"]
+        for index, name, peak in [(1, "a", "-2"), (3, "b", "-5")]:
+            self.assertIn(f"Peak: {peak}", content[index]["text"])
+            self.assertNotIn("File:", content[index]["text"])
+            self.assertEqual(content[index + 1]["uri"], self.upload(name).uri)
+        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+
+    def test_second_upload_failure_cleans_up_the_first_file(self):
+        client = Mock()
+        client.files.upload.side_effect = [self.upload("a"), TimeoutError("private URL")]
+        with patch.object(listen, "gemini_client", return_value=client), patch.object(listen, "INLINE_BUDGET", 1):
+            error = self.cli_error(self.compare_args)
+        self.assertIn("ERROR: Gemini upload failed", error)
+        self.assertNotIn("private URL", error)
+        client.interactions.create.assert_not_called()
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_cleanup_continues_and_preserves_request_failure(self):
+        client = Mock()
+        client.files.upload.side_effect = [self.upload("a"), self.upload("b")]
+        client.interactions.create.side_effect = RuntimeError("private request details")
+        client.files.delete.side_effect = [ConnectionError(), None]
+        with patch.object(listen, "gemini_client", return_value=client), patch.object(listen, "INLINE_BUDGET", 1):
+            error = self.cli_error(self.compare_args)
+        self.assertIn("WARNING:", error)
+        self.assertIn("files/b", error)
+        self.assertIn("ERROR: Gemini request failed", error)
+        self.assertNotIn("private request details", error)
+        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+
+    def test_invalid_comparison_options_are_rejected_before_capture_or_upload(self):
+        invalid = [["--duration", "6"], ["--output", "out.wav"], ["--process", "ableton"], ["--all"]]
+        with patch.object(listen, "gemini_client") as client, patch.object(listen, "capture_live_audio") as capture:
+            for option in invalid:
+                with self.subTest(option=option):
+                    self.assertIn(option[0], self.cli_error([*self.compare_args, *option], code=2))
+            self.assertIn("--goal requires --compare", self.cli_error(["--goal", "Clear kick"], code=2))
+            client.assert_not_called()
+            capture.assert_not_called()
+
+    def test_duration_mismatch_zero_rate_and_truncation_stop_before_upload(self):
+        with patch.object(listen, "gemini_client") as client:
+            self.write_wav(self.after, sample=2000, frames=18001)  # One frame past the 0.25 s tolerance.
+            self.assertIn("0.25 seconds", self.cli_error(self.compare_args))
+            wav = bytearray(self.after.read_bytes())
+            self.after.write_bytes(wav[:-2])
+            self.assertIn("truncated", self.cli_error(self.compare_args))
+            struct.pack_into("<I", wav, 24, 0)
+            self.after.write_bytes(wav)
+            self.assertIn("sample rate", self.cli_error(self.compare_args))
+            client.assert_not_called()
 
     def test_cli_rejects_invalid_gemini_verdicts(self):
         client = Mock()
@@ -59,29 +198,15 @@ class CompareWavsTest(unittest.TestCase):
         for response in ("invalid JSON", '{"verdict":"keep","reason":" "}', '{"verdict":"maybe","reason":"Unclear"}'):
             with self.subTest(response=response):
                 client.interactions.create.return_value.output_text = response
-                with (
-                    patch.object(listen, "gemini_client", return_value=client),
-                    redirect_stdout(io.StringIO()) as output,
-                    redirect_stderr(io.StringIO()),
-                    self.assertRaises(SystemExit) as error,
-                ):
-                    self.run_comparison()
-                self.assertEqual(error.exception.code, 1)
-                self.assertEqual(output.getvalue(), "")
+                with patch.object(listen, "gemini_client", return_value=client):
+                    self.assertIn("valid comparison verdict", self.cli_error(self.compare_args))
 
     def test_incomplete_response_cannot_keep_an_edit(self):
         client = Mock()
         client.interactions.create.return_value.status = "incomplete"
         client.interactions.create.return_value.output_text = '{"verdict":"keep","reason":"The attack improved."}'
-        with (
-            patch.object(listen, "gemini_client", return_value=client),
-            redirect_stdout(io.StringIO()) as output,
-            redirect_stderr(io.StringIO()),
-            self.assertRaises(SystemExit) as error,
-        ):
-            self.run_comparison()
-        self.assertEqual(error.exception.code, 1)
-        self.assertEqual(output.getvalue(), "")
+        with patch.object(listen, "gemini_client", return_value=client):
+            self.assertIn("did not complete", self.cli_error(self.compare_args))
 
     def test_identical_audio_cannot_be_kept(self):
         self.after.write_bytes(self.before.read_bytes())
@@ -94,11 +219,6 @@ class CompareWavsTest(unittest.TestCase):
         for sample, rate in ((0, 48000), (2000, 44100)):
             with self.subTest(sample=sample, rate=rate):
                 self.write_wav(self.after, sample=sample, rate=rate)
-                with (
-                    patch.object(listen, "gemini_client") as client,
-                    redirect_stderr(io.StringIO()),
-                    self.assertRaises(SystemExit) as error,
-                ):
-                    self.run_comparison()
-                self.assertEqual(error.exception.code, 1)
+                with patch.object(listen, "gemini_client") as client:
+                    self.assertIn("silent" if sample == 0 else "sample rate", self.cli_error(self.compare_args))
                 client.assert_not_called()

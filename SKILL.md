@@ -28,6 +28,8 @@ Use the `node_repl` tool. Substitute the absolute path to the folder containing 
 
 The helper uses `nodeRepl.emitAudio` to return each WAV to this session. If the tool runner wraps the result, forward each audio block in order with `audio(block)` when available. Never print the base64 data. For a comparison, listen to both clips in the same call, first A (before), then B (after).
 
+If a recording is too large, use a shorter excerpt covering the requested phrase. For comparisons, trim both clips to the same passage in new files and preserve the originals.
+
 If audio input is missing, the call fails, or fewer clips arrive than expected, tell the user what you couldn't hear. A path, text output or measurements alone cannot establish an audible improvement. Do not silently send the files to Gemini. In Antigravity, use `read_file` when it delivers audio. Use the [Gemini helper](#audition-through-gemini) for sessions set up to listen through Gemini.
 
 ## Give musical feedback
@@ -59,7 +61,7 @@ Recording Live requires macOS 14.2 or later and system audio recording permissio
 
 ## Run an A/B edit loop
 
-A is the sound before the edit. B is the same passage after the edit. Before editing, confirm that the session can listen to two WAVs directly or is set up for the Gemini comparison below. In Codex, run `nodeRepl.write(typeof nodeRepl.emitAudio === "function")` in `node_repl` to check audio support. If neither route is available, explain the limitation and skip the edit. Run the restoration and cleanup in step 5 on every exit.
+A is the sound before the edit. B is the same passage after the edit. Before editing, confirm that the session can listen to two WAVs directly or is set up for the Gemini comparison below. In Codex, run `nodeRepl.write(String(typeof nodeRepl.emitAudio === "function"))` in `node_repl` to check audio support. If neither route is available, explain the limitation and skip the edit. Run the restoration and cleanup in step 5 on every exit.
 
 Tell the user which parameter you will try and ask them to leave it untouched until cleanup finishes. Each check and write is a separate operation. Both the trial and the restore can overwrite an edit made between the last check and the write. A later read cannot reveal an edit that was overwritten.
 

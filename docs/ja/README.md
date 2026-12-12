@@ -37,6 +37,8 @@ Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。�
 
 **手元の WAV** はファイルのパスを指定するだけで聴かせられます。Live、Producer Pal、Swift のビルド、Python パッケージは不要です。[スキル](skill.md#codex-の-gpt-63-astra-で聴く)が `nodeRepl.emitAudio` で今のセッションに音声を渡します。音声入力が使えない場合はその旨を伝えます。録音が自動で Gemini に送られることはありません。
 
+長い録音は、聴きたい区間を切り出してください。[Astra の音声入力仕様](https://developers.openai.com/api/docs/guides/audio-understanding)をもとに、送信前に PCM 音声の長さは 1 本 20 分、エンコード後の音声 URL は 1 本 50 MiB、WAV の合計は 1 回 64 MiB を上限として確認します。同じセッションですでに音声を扱っている場合は、この範囲でも送れないことがあります。
+
 **Live の再生音**を聴かせるには、macOS 14.2 以降で Xcode Command Line Tools または Xcode を用意し、`./build.sh` を実行します。初回録音時にシステムオーディオの録音許可を求められたら許可してください。自分で再生することも、[Producer Pal を Codex に接続](https://producer-pal.org/installation/chatgpt-app)して再生位置の指定、ソロやミックスの操作を任せることもできます。
 
 ## 編集を頼んだときの流れ
@@ -46,7 +48,7 @@ Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。�
 1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
 2. 変更前の音を WAV に録音し、試す設定の元の値を控えます。
 3. 元の値が変わっていないことを確認してから、Producer Pal で一つだけ変更を試します。変更が反映されたことを確認し、同じ区間を録り直します。
-4. 前後を聴き比べ、明確に改善した変更を残します。採用しない場合は、自分が設定した値が残っていることを確認してから元に戻します。競合があれば現在値を保ち、その旨を報告します。採否にかかわらず、試聴のために変更した再生、ループ、ソロの設定は元に戻します。[エージェントの手順](skill.md)
+4. 前後を聴き比べ、明確に改善した変更を残します。採用しない場合は、自分が設定した値が残っていることを確認してから元に戻します。競合があれば現在値を保ち、その旨を報告します。採否にかかわらず、試聴のために変更した再生、ループ、ソロの設定は元に戻します。[エージェントの手順](skill.md#編集前後を聴き比べるab-比較)
 
 録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -111,11 +113,22 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカ
 
 既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
 
-A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは[上記と同じ手順](skill.md)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
+A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。`--compare` と録音用のオプション（`--duration`、`--output`、`--process`、`--all`）は併用できません。比較結果は JSON です。エージェントは[スキルの比較手順](skill.md#編集前後を聴き比べるab-比較)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
 
 ```sh
 python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
   --goal "Make the kick more defined without losing bass weight."
+```
+
+大きな録音は Gemini Files API にアップロードします。試聴や比較に失敗した場合も、処理が終わるとアップロードしたファイルの削除をリクエストします。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
+
+## 自動テスト
+
+Python 3.11 以降と Node.js 22 以降を用意し、リポジトリのルートで次のコマンドを実行します。テスト用に一時ファイルを作り、外部サービスの応答を再現するので、Live や API キーは不要です。
+
+```sh
+python3 -m unittest
+node --test
 ```
 
 ## 録音と解析の動作確認

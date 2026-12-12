@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -33,6 +33,82 @@ test("passes the original WAV to Codex as audio", async (t) => {
   const { a, audio, repl } = await setup(t);
   await emitWavs(repl, a);
   assert.deepEqual(audio, [first]);
+});
+
+test("accepts pipe WAVs with unknown lengths and padded metadata without altering audio", async (t) => {
+  const { a, b, audio, repl } = await setup(t);
+  const junk = Buffer.from("4a554e4b010000004100", "hex"); // JUNK, one byte and padding
+  const piped = Buffer.concat([first.subarray(0, 36), junk, first.subarray(36)]);
+  piped.writeUInt32LE(0xffffffff, 4);
+  piped.writeUInt32LE(0xffffffff, 40 + junk.length);
+  const zeroSize = Buffer.from(second);
+  zeroSize.writeUInt32LE(0, 4);
+  await writeFile(a, piped);
+  await writeFile(b, zeroSize);
+  await emitWavs(repl, a, b);
+  const finalized = Buffer.from(piped);
+  finalized.writeUInt32LE(piped.length - 8, 4);
+  finalized.writeUInt32LE(4, 40 + junk.length);
+  assert.deepEqual(audio, [finalized, second]);
+  assert.deepEqual(await readFile(a), piped);
+  assert.deepEqual(await readFile(b), zeroSize);
+});
+
+test("unknown RIFF size does not excuse missing, truncated, empty or silent audio", async (t) => {
+  const { a, b, audio, repl } = await setup(t);
+  const wav = Buffer.from(second);
+  wav.writeUInt32LE(0xffffffff, 4);
+  await writeFile(b, wav.subarray(0, 36));
+  await assert.rejects(emitWavs(repl, a, b), /Missing WAV audio data/);
+  await writeFile(b, wav.subarray(0, -1));
+  await assert.rejects(emitWavs(repl, a, b), /Truncated WAV/);
+  wav.writeUInt32LE(0, 40);
+  await writeFile(b, wav.subarray(0, 44));
+  await assert.rejects(emitWavs(repl, a, b), /Empty WAV/);
+  wav.writeUInt32LE(0xffffffff, 40);
+  await writeFile(b, wav.subarray(0, -1));
+  await assert.rejects(emitWavs(repl, a, b), /truncated WAV frames/);
+  wav.fill(0, 44);
+  await writeFile(b, wav);
+  await assert.rejects(emitWavs(repl, a, b), /Silent WAV/);
+  assert.deepEqual(audio, []);
+});
+
+test("recognizes unsigned 8-bit PCM silence without rejecting a non-silent sample", async (t) => {
+  const { a, audio, repl } = await setup(t);
+  const wav = Buffer.from(first);
+  wav.writeUInt32LE(96000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(8, 34);
+  wav.fill(128, 44);
+  await writeFile(a, wav);
+  await assert.rejects(emitWavs(repl, a), /Silent WAV/);
+  wav[44] = 0;
+  await writeFile(a, wav);
+  await emitWavs(repl, a);
+  assert.deepEqual(audio, [wav]);
+});
+
+test("rejects oversized audio before reading or emitting either file", async (t) => {
+  const { a, b, audio, repl } = await setup(t);
+  await truncate(b, 38 * 1024 * 1024);
+  await assert.rejects(emitWavs(repl, a, b), /shorter excerpt/);
+  await truncate(a, 33 * 1024 * 1024);
+  await truncate(b, 33 * 1024 * 1024);
+  await assert.rejects(emitWavs(repl, a, b), /shorter matching excerpts/);
+  assert.deepEqual(audio, []);
+});
+
+test("rejects excessive duration even for a small low-rate recording", async (t) => {
+  const { a, audio, repl } = await setup(t);
+  const long = Buffer.concat([first, Buffer.alloc(1200 * 4)]);
+  long.writeUInt32LE(long.length - 8, 4);
+  long.writeUInt32LE(1, 24);
+  long.writeUInt32LE(4, 28);
+  long.writeUInt32LE(long.length - 44, 40);
+  await writeFile(a, long);
+  await assert.rejects(emitWavs(repl, a), /20 minutes/);
+  assert.deepEqual(audio, []);
 });
 
 test("labels the pair and emits two separate WAVs in the requested order", async (t) => {
