@@ -2,14 +2,53 @@
 
 [English](../../README.md) · 日本語
 
-Ableton Live を操作するエージェントが、編集した結果を実際の音で確かめるためのツールです。Producer Pal で再生位置やソロを操作し、ableton-ear で録ったトラックやマスターの音をエージェントに渡します。エージェントはその音を聴いて、音色、リズムの噛み合い、ミックスのバランスを判断できます。[Producer Pal 公式サイト](https://producer-pal.org/) · [Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
+ableton-ear は、エージェントに Ableton Live の再生音や手元の WAV を聴かせて、ミックス、音色、グルーヴ、アレンジについて相談できるツールです。Codex では GPT-6.3 Astra が直接音を聴けるので、追加の API キーは要りません。[Producer Pal](https://producer-pal.org/) を接続すると、Live で設定を変えて音の違いを確かめることもできます。[Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
 
-## エージェントの作業の流れ
+## Codex で GPT-6.3 Astra に聴かせる
+
+リポジトリのルートで次のコマンドを実行し、[Codex のスキル用フォルダ](https://developers.openai.com/codex/skills)にシンボリックリンクを作ります。スキルを使う間は、このリポジトリを同じ場所に置いてください。
+
+```sh
+(
+  skill_dir="$HOME/.agents/skills/ableton-ear"
+  if [ ! -f SKILL.md ] || [ ! -f scripts/codex.mjs ]; then
+    echo "最新版の ableton-ear のルートで実行してください。" >&2
+    exit 1
+  elif [ "$skill_dir" -ef "$PWD" ]; then
+    echo "このフォルダはすでに登録されています。"
+  elif [ -L "$skill_dir" ] || [ -e "$skill_dir" ]; then
+    ls -ld "$skill_dir" >&2
+    echo "既存の設置先を退避してから再実行してください。" >&2
+    exit 1
+  else
+    mkdir -p "$HOME/.agents/skills" && ln -s "$PWD" "$skill_dir"
+  fi
+)
+```
+
+古いフォルダへのリンクやリンク切れが表示されたら、リンク自体をスキル用フォルダの外に移してから、上のコマンドをもう一度実行します。通常のファイルやフォルダがある場合は、手元の変更を確認し、バックアップを取ってから移動してください。
+
+Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。試聴には `node_repl` の音声入力が使えるセッションが必要です。
+
+- 「`mix.wav` を聴いて。ベースでキックが埋もれてるところはある？」
+- 「今 Live で流してる曲を聴いて。シンセが入るとグルーヴはどう変わる？」
+- 「`before.wav` と `after.wav` を聴き比べて。後のほうが歌詞を聴き取りやすい？」
+- 「Live でベースを少し下げてみて。低音の厚みを保ったままキックが際立つようなら、そのままにして」
+
+**手元の WAV** はファイルのパスを指定するだけで聴かせられます。Live、Producer Pal、Swift のビルド、Python パッケージは不要です。[スキル](skill.md#codex-の-gpt-63-astra-で聴く)が `nodeRepl.emitAudio` で今のセッションに音声を渡します。音声入力が使えない場合はその旨を伝えます。録音が自動で Gemini に送られることはありません。
+
+長い録音は、聴きたい区間を切り出してください。[Astra の音声入力仕様](https://developers.openai.com/api/docs/guides/audio-understanding)をもとに、送信前に PCM 音声の長さは 1 本 20 分、エンコード後の音声 URL は 1 本 50 MiB、WAV の合計は 1 回 64 MiB を上限として確認します。同じセッションですでに音声を扱っている場合は、この範囲でも送れないことがあります。
+
+**Live の再生音**を聴かせるには、macOS 14.2 以降で Xcode Command Line Tools または Xcode を用意し、`./build.sh` を実行します。初回録音時にシステムオーディオの録音許可を求められたら許可してください。自分で再生することも、[Producer Pal を Codex に接続](https://producer-pal.org/installation/chatgpt-app)して再生位置の指定、ソロやミックスの操作を任せることもできます。
+
+## 編集を頼んだときの流れ
+
+同じフレーズを編集前（A）と編集後（B）に聴き比べることを A/B 比較と呼びます。感想を聞くだけならミックスは変更しません。
 
 1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
-2. ableton-ear で数秒間の音を WAV に録音し、変更したソロ設定を元に戻します。
-3. 録音を聴き、必要に応じてピークや RMS、帯域ごとの DSP 計測値も参照します。
-4. 編集を加えた場合は同じ区間を録り直し、狙った変化が実際の音に出たか確かめます。
+2. 変更前の音を WAV に録音し、試す設定の元の値を控えます。
+3. 元の値が変わっていないことを確認してから、Producer Pal で一つだけ変更を試します。変更が反映されたことを確認し、同じ区間を録り直します。
+4. 前後を聴き比べ、明確に改善した変更を残します。採用しない場合は、自分が設定した値が残っていることを確認してから元に戻します。競合があれば現在値を保ち、その旨を報告します。採否にかかわらず、試聴のために変更した再生、ループ、ソロの設定は元に戻します。[エージェントの手順](skill.md#編集前後を聴き比べるab-比較)
 
 録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -22,7 +61,7 @@ Producer Pal には音声を扱う補助スキルが2つあります。`ableton-
 | 音の取り出し方 | Core Audio Process Tap で Live のステレオ出力をリアルタイムに録音し、16-bit PCM WAV に保存します。 | AppleScript で Live 12 の「オーディオ／ビデオをエクスポート」ダイアログを操作し、MP3 に書き出します。 |
 | 範囲と所要時間 | Live で再生している音を指定秒数分録ります。6 秒分なら約 6 秒の再生時間がかかります。 | 個別トラックや Session クリップでも、アレンジメント全体の長さで書き出すため、無音を含む場合があります。オフライン書き出しは再生より短時間で終わることがあります。 |
 | 画面と権限 | macOS のシステムオーディオ録音権限を使います。録音はバックグラウンドで行い、Live の UI 言語やショートカットに依存しません。 | macOS のアクセシビリティ権限を使い、Live を最前面にして実行します。英語 UI と既定のショートカットが前提です。 |
-| 試聴と計測 | ピーク、RMS、クレストファクター、6 帯域のエネルギーをローカルで計測します。Antigravity の `read_file` が WAV を音声入力として扱える場合は、Gemini API キーなしで試聴できます。`listen.py` で Gemini 経由の試聴もできます。 | 書き出し自体に API キーは不要です。解析スキルは Gemini API キーを使って音声を送り、音色やミックスの評価を返します。 |
+| 試聴と計測 | Codex の GPT-6.3 Astra や、`read_file` が音声を扱える Antigravity で直接聴けます。ピーク、RMS、クレストファクター、6 帯域のエネルギーはローカルで計測します。`listen.py` で Gemini API 経由の試聴もできます。 | 書き出し自体に API キーは不要です。解析スキルは Gemini API キーを使って音声を送り、音色やミックスの評価を返します。 |
 
 - **制作中の音色やミックスの確認**には `ableton-ear` を使います。ソロにしたトラックやマスターを数秒ずつ録り、編集後に同じ箇所を聴き直せます。
 - **アレンジメント全体を確認用の MP3 にする**場合は `ableton-export-audio` を使います。書き出した音を Gemini で評価するなら `ableton-analyze-audio` を組み合わせます。
@@ -74,6 +113,30 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカ
 
 既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
 
+録音用のオプション（`--duration`、`--output`、`--process`、`--all`）は、`--file` や `--compare` と併用できません。1 本だけ試聴する場合は、Gemini に評価を依頼する前に、取得できた DSP の計測値を表示します。評価に失敗しても計測値は確認できます。
+
+A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは[スキルの比較手順](skill.md#編集前後を聴き比べるab-比較)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
+
+```sh
+python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
+  --goal "Make the kick more defined without losing bass weight."
+```
+
+単体試聴でも A/B 比較でも、Gemini のやり取りを履歴に保存しないよう [`store=False`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) を指定します。評価リクエストのタイムアウトは 180 秒です。
+
+大きな録音は Gemini Files API にアップロードし、ファイルごとに最大 60 秒間、状態が `ACTIVE` になったかを確認します。一時的な HTTP エラーが起きた場合は、期限内に再試行します。期限内に開始した最後の問い合わせは、応答が期限を過ぎても結果を使います。処理に失敗した場合や時間切れになった場合は、評価を依頼せずに終了します。
+
+成否にかかわらず、アップロードした全ファイルの削除をリクエストします。HTTP リクエストごとのタイムアウトは、アップロードが 120 秒、削除が 15 秒です。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
+
+## 自動テスト
+
+Python 3.11 以降と Node.js 22 以降を用意し、リポジトリのルートで次のコマンドを実行します。テスト用に一時ファイルを作り、外部サービスの応答を再現するので、Live や API キーは不要です。
+
+```sh
+python3 -m unittest
+node --test
+```
+
 ## 録音と解析の動作確認
 
 エージェントへの組み込み前に、クローンしたフォルダで録音と解析を確認できます。開発ツールが未インストールの場合は `xcode-select --install` を実行してください。
@@ -93,7 +156,7 @@ python3 ./scripts/analyze.py capture.wav
 ## ディレクトリ構成
 
 - `src/` に録音 CLI の Swift ソースと録音許可の設定があります。
-- `scripts/` にローカル解析用の `analyze.py` と Gemini API 用の `listen.py` があります。
+- `scripts/` に Codex 試聴用の `codex.mjs`、ローカル解析用の `analyze.py`、Gemini API 用の `listen.py` があります。
 - `build/` はビルド時に作られ、macOS 用の実行ファイル `ableton-ear` が入ります。
 
 ## ライセンス
