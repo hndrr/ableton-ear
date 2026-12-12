@@ -2,9 +2,32 @@
 
 [English](../../README.md) · 日本語
 
-Ableton Live を操作するエージェントが、編集した結果を実際の音で確かめるためのツールです。Producer Pal で再生位置やソロを操作し、ableton-ear で録ったトラックやマスターの音をエージェントに渡します。エージェントはその音を聴いて、音色、リズムの噛み合い、ミックスのバランスを判断できます。[Producer Pal 公式サイト](https://producer-pal.org/) · [Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
+ableton-ear は、エージェントに Ableton Live の再生音や手元の WAV を聴かせて、ミックス、音色、グルーヴ、アレンジについて相談できるツールです。Codex では GPT-6.3 Astra が直接音を聴けるので、追加の API キーは要りません。[Producer Pal](https://producer-pal.org/) を接続すると、Live で設定を変えて音の違いを確かめることもできます。[Producer Pal の GitHub](https://github.com/adamjmurray/producer-pal)
 
-## エージェントの作業の流れ
+## Codex で GPT-6.3 Astra に聴かせる
+
+リポジトリのルートで次のコマンドを実行し、[Codex のスキル用フォルダ](https://developers.openai.com/codex/skills)にシンボリックリンクを作ります。スキルを使う間は、このリポジトリを同じ場所に置いてください。
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+skill_dir="$HOME/.agents/skills/ableton-ear"
+test -e "$skill_dir" || ln -s "$PWD" "$skill_dir"
+```
+
+Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。試聴には `node_repl` の音声入力が使えるセッションが必要です。
+
+- 「`mix.wav` を聴いて。ベースでキックが埋もれてるところはある？」
+- 「今 Live で流してる曲を聴いて。シンセが入るとグルーヴはどう変わる？」
+- 「`before.wav` と `after.wav` を聴き比べて。後のほうが歌詞を聴き取りやすい？」
+- 「Live でベースを少し下げてみて。低音の厚みを保ったままキックが際立つようなら、そのままにして」
+
+**手元の WAV** はファイルのパスを指定するだけで聴かせられます。Live、Producer Pal、Swift のビルド、Python パッケージは不要です。[スキル](skill.md#codex-の-gpt-63-astra-で聴く)が `nodeRepl.emitAudio` で今のセッションに音声を渡します。音声入力が使えない場合はその旨を伝えます。録音が自動で Gemini に送られることはありません。
+
+**Live の再生音**を聴かせるには、macOS 14.2 以降で Xcode Command Line Tools または Xcode を用意し、`./build.sh` を実行します。初回録音時にシステムオーディオの録音許可を求められたら許可してください。自分で再生することも、[Producer Pal を Codex に接続](https://producer-pal.org/installation/chatgpt-app)して再生位置の指定、ソロやミックスの操作を任せることもできます。
+
+## 編集を頼んだときの流れ
+
+同じフレーズを編集前（A）と編集後（B）に聴き比べることを A/B 比較と呼びます。感想を聞くだけならミックスは変更しません。
 
 1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
 2. 変更前の音を WAV に録音し、試す設定の元の値を控えます。
@@ -22,7 +45,7 @@ Producer Pal には音声を扱う補助スキルが2つあります。`ableton-
 | 音の取り出し方 | Core Audio Process Tap で Live のステレオ出力をリアルタイムに録音し、16-bit PCM WAV に保存します。 | AppleScript で Live 12 の「オーディオ／ビデオをエクスポート」ダイアログを操作し、MP3 に書き出します。 |
 | 範囲と所要時間 | Live で再生している音を指定秒数分録ります。6 秒分なら約 6 秒の再生時間がかかります。 | 個別トラックや Session クリップでも、アレンジメント全体の長さで書き出すため、無音を含む場合があります。オフライン書き出しは再生より短時間で終わることがあります。 |
 | 画面と権限 | macOS のシステムオーディオ録音権限を使います。録音はバックグラウンドで行い、Live の UI 言語やショートカットに依存しません。 | macOS のアクセシビリティ権限を使い、Live を最前面にして実行します。英語 UI と既定のショートカットが前提です。 |
-| 試聴と計測 | ピーク、RMS、クレストファクター、6 帯域のエネルギーをローカルで計測します。Antigravity の `read_file` が WAV を音声入力として扱える場合は、Gemini API キーなしで試聴できます。`listen.py` で Gemini 経由の試聴もできます。 | 書き出し自体に API キーは不要です。解析スキルは Gemini API キーを使って音声を送り、音色やミックスの評価を返します。 |
+| 試聴と計測 | Codex の GPT-6.3 Astra や、`read_file` が音声を扱える Antigravity で直接聴けます。ピーク、RMS、クレストファクター、6 帯域のエネルギーはローカルで計測します。`listen.py` で Gemini API 経由の試聴もできます。 | 書き出し自体に API キーは不要です。解析スキルは Gemini API キーを使って音声を送り、音色やミックスの評価を返します。 |
 
 - **制作中の音色やミックスの確認**には `ableton-ear` を使います。ソロにしたトラックやマスターを数秒ずつ録り、編集後に同じ箇所を聴き直せます。
 - **アレンジメント全体を確認用の MP3 にする**場合は `ableton-export-audio` を使います。書き出した音を Gemini で評価するなら `ableton-analyze-audio` を組み合わせます。
@@ -100,7 +123,7 @@ python3 ./scripts/analyze.py capture.wav
 ## ディレクトリ構成
 
 - `src/` に録音 CLI の Swift ソースと録音許可の設定があります。
-- `scripts/` にローカル解析用の `analyze.py` と Gemini API 用の `listen.py` があります。
+- `scripts/` に Codex 試聴用の `codex.mjs`、ローカル解析用の `analyze.py`、Gemini API 用の `listen.py` があります。
 - `build/` はビルド時に作られ、macOS 用の実行ファイル `ableton-ear` が入ります。
 
 ## ライセンス

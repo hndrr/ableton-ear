@@ -2,9 +2,32 @@
 
 English · [日本語](docs/ja/README.md)
 
-ableton-ear lets an agent hear Ableton Live playback and verify its edits. The agent uses Producer Pal to set the playback position and solo tracks, then records the selected track or master mix to check timbre, timing, and mix balance. [Producer Pal website](https://producer-pal.org/) · [Producer Pal on GitHub](https://github.com/adamjmurray/producer-pal)
+ableton-ear lets an agent listen to Ableton Live playback or WAV files and give feedback on the mix, timbre, groove and arrangement. In Codex, GPT-6.3 Astra can listen directly without a separate API key. For edits in Live, the agent can use [Producer Pal](https://producer-pal.org/) to try a change and check how it sounds. [Producer Pal on GitHub](https://github.com/adamjmurray/producer-pal)
 
-## How the agent uses it
+## Listen with GPT-6.3 Astra in Codex
+
+From the repository root, link this checkout into your [Codex skills folder](https://developers.openai.com/codex/skills). Keep the checkout in place while using the skill.
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+skill_dir="$HOME/.agents/skills/ableton-ear"
+test -e "$skill_dir" || ln -s "$PWD" "$skill_dir"
+```
+
+Select GPT-6.3 Astra in a Codex session with `node_repl` audio input. Try one of these requests.
+
+- “Listen to `mix.wav`. Does the bass cover the kick? Where do you hear it?”
+- “Listen to what's playing in Live. How does the groove change when the synth comes in?”
+- “Compare `before.wav` and `after.wav`. Is the vocal clearer in the second mix?”
+- “Lower the bass a little in Live. Keep the change only if the kick comes through more clearly without thinning out the mix.”
+
+**For existing WAVs**, give Codex the file paths. This works without Live, Producer Pal, a Swift build or Python packages. The [skill](SKILL.md#listen-in-codex-with-gpt-63-astra) passes the WAVs into the current session with `nodeRepl.emitAudio`. If audio input is unavailable, the agent tells you. It won't automatically send your recordings to Gemini.
+
+**For Live playback**, use macOS 14.2 or later, build the recorder with `./build.sh` (Xcode Command Line Tools or Xcode), and allow system audio recording when prompted. You can play the section yourself. To let Codex choose the section, solo a track or edit the mix, [connect Producer Pal to Codex](https://producer-pal.org/installation/chatgpt-app).
+
+## How the agent checks a requested edit
+
+An A/B comparison means listening to the same passage before (A) and after (B) an edit. A request for feedback alone leaves the mix untouched.
 
 1. Use Producer Pal to select the tracks and section to audition, then start playback.
 2. Capture the baseline as a WAV file and note the original value of the setting you want to try.
@@ -22,7 +45,7 @@ Producer Pal provides two companion skills for this workflow. `ableton-export-au
 | Audio capture | Uses Core Audio Process Tap to record Live's stereo output in real time as 16-bit PCM WAV. | Uses AppleScript to control the Export Audio/Video dialog in Live 12 and render an MP3. |
 | Range and time | Captures the current playback for the requested duration. A six-second check takes about six seconds of playback. | Renders the full arrangement length, even for a single track or Session clip. The MP3 can include silence. Offline rendering can finish faster than playback. |
 | UI and permissions | Uses macOS system audio recording permission. Capture runs in the background, independent of Live's UI language and keyboard shortcuts. | Uses macOS Accessibility permission. Live stays in the foreground, and the script assumes the English UI and default shortcuts. |
-| Listening and measurements | Measures peak, RMS, crest factor, and six-band energy locally. When Antigravity's `read_file` provides WAV audio input, the agent can listen without a Gemini API key. The optional `listen.py` uses Gemini. | Export needs no API key. The analysis skill uses a Gemini API key to send the file and get qualitative feedback. |
+| Listening and measurements | Codex with GPT-6.3 Astra and Antigravity with audio-capable `read_file` can listen directly. Peak, RMS, crest factor and six-band energy are measured locally. The optional `listen.py` uses the Gemini API. | Export needs no API key. The analysis skill uses a Gemini API key to send the file and get qualitative feedback. |
 
 - **Check a sound during editing.** Use `ableton-ear` to capture a few seconds of a soloed track or the mix, then repeat the check after an edit.
 - **Render a whole-arrangement MP3 for review.** Use `ableton-export-audio`. Use `ableton-analyze-audio` if you want Gemini feedback on the rendered file.
@@ -100,7 +123,7 @@ Use `--process` with part of a bundle ID to capture another app, or `--all` to c
 ## Repository layout
 
 - `src/` contains the Swift recorder and its audio recording permission description.
-- `scripts/` contains the local WAV analyzer and the Gemini helper.
+- `scripts/` contains the Codex audio helper (`codex.mjs`), local WAV analyzer (`analyze.py`) and Gemini helper (`listen.py`).
 - `build/` is generated by the build and contains the macOS executable `ableton-ear`.
 
 ## License
