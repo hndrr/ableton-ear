@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 from contextlib import ExitStack
 from pathlib import Path
@@ -27,6 +28,7 @@ EAR_BIN = SCRIPT_DIR.parent / "build" / "ableton-ear"
 ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 # Leave room for the SDK's JSON envelope and response schema.
 INLINE_BUDGET = 18 * 1024 * 1024
+FILE_READY_TIMEOUT_SECONDS = 60
 
 DEFAULT_PROMPT = (
     "Listen to the attached clip and give a concise assessment in English "
@@ -170,6 +172,26 @@ def delete_upload(client, name: str) -> None:
         print(f"WARNING: {error} Check Gemini file {name}.", file=sys.stderr)
 
 
+def wait_for_active_file(client, uploaded):
+    name = uploaded.name
+    deadline = time.monotonic() + FILE_READY_TIMEOUT_SECONDS
+    while (remaining := deadline - time.monotonic()) > 0:
+        if uploaded.state == "ACTIVE":
+            return uploaded
+        if uploaded.state == "FAILED":
+            raise GeminiError(f"Gemini file processing FAILED for {name}.")
+        time.sleep(min(1, remaining))
+        # Limit each status request to the remaining processing budget.
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            break
+        uploaded = gemini_call(
+            "file status check", client.files.get, name=name,
+            config={"http_options": {"timeout": remaining_ms, "retry_options": {"attempts": 1}}},
+        )
+    raise GeminiError(f"Gemini file processing timed out after {FILE_READY_TIMEOUT_SECONDS}s for {name}.")
+
+
 def audio_block(client, audio_path: Path, *, inline: bool, cleanup: ExitStack) -> dict[str, str]:
     mime_type = guess_mime_type(audio_path)
     if inline:
@@ -182,6 +204,7 @@ def audio_block(client, audio_path: Path, *, inline: bool, cleanup: ExitStack) -
     if not uploaded.name:
         raise GeminiError("Gemini returned no file name. Check the upload for manual deletion.")
     cleanup.callback(delete_upload, client, uploaded.name)
+    uploaded = wait_for_active_file(client, uploaded)
     if not uploaded.uri:
         raise GeminiError("Gemini returned no URI for the uploaded file.")
     return {

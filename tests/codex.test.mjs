@@ -89,6 +89,32 @@ test("recognizes unsigned 8-bit PCM silence without rejecting a non-silent sampl
   assert.deepEqual(audio, [wav]);
 });
 
+for (const bits of [32, 64]) {
+  test(`treats both signs of zero as silence in float${bits} WAVs`, async (t) => {
+    const { a, b, audio, repl } = await setup(t);
+    const frameSize = 2 * (bits / 8);
+    const wav = Buffer.concat([first.subarray(0, 44), Buffer.alloc(frameSize)]);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.writeUInt16LE(3, 20); // IEEE float, stereo
+    wav.writeUInt32LE(48000 * frameSize, 28);
+    wav.writeUInt16LE(frameSize, 32);
+    wav.writeUInt16LE(bits, 34);
+    wav.writeUInt32LE(frameSize, 40);
+    const write = bits === 32 ? wav.writeFloatLE.bind(wav) : wav.writeDoubleLE.bind(wav);
+    write(-0, 44);
+    for (const right of [-0, +0]) {
+      write(right, 44 + bits / 8);
+      await writeFile(b, wav);
+      await assert.rejects(emitWavs(repl, a, b), /Silent WAV/);
+      assert.deepEqual(audio, []);
+    }
+    write(-0.125, 44 + bits / 8);
+    await writeFile(b, wav);
+    await emitWavs(repl, b);
+    assert.deepEqual(audio, [wav]);
+  });
+}
+
 test("rejects oversized audio before reading or emitting either file", async (t) => {
   const { a, b, audio, repl } = await setup(t);
   await truncate(b, 38 * 1024 * 1024);

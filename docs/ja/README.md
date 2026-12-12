@@ -120,7 +120,7 @@ python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
   --goal "Make the kick more defined without losing bass weight."
 ```
 
-大きな録音は Gemini Files API にアップロードします。試聴や比較に失敗した場合も、処理が終わるとアップロードしたファイルの削除をリクエストします。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
+大きな録音は Gemini Files API にアップロードし、ファイルごとに最大 60 秒間、`ACTIVE` になるのを待ちます。処理に失敗した場合や時間切れになった場合は、評価を依頼せずに終了します。成否にかかわらず、アップロードしたファイルはすべて削除をリクエストします。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
 
 ## 自動テスト
 

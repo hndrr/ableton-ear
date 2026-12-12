@@ -50,8 +50,10 @@ class ListenTest(unittest.TestCase):
         return stderr.getvalue()
 
     @staticmethod
-    def upload(name):
-        return SimpleNamespace(name=f"files/{name}", uri=f"https://example.invalid/{name}", mime_type="audio/wav")
+    def upload(name, state="ACTIVE"):
+        return SimpleNamespace(
+            name=f"files/{name}", uri=f"https://example.invalid/{name}", mime_type="audio/wav", state=state
+        )
 
     def test_cli_sends_both_wavs_in_one_request_and_prints_a_json_verdict(self):
         response = {"verdict": "keep", "reason": "The kick attack stands out in B."}
@@ -140,12 +142,86 @@ class ListenTest(unittest.TestCase):
         ):
             result = listen.compare_wavs(self.before, self.after, "Clear kick", "test", use_dsp=True)
         self.assertEqual(result, response)
+        client.files.get.assert_not_called()
         content = client.interactions.create.call_args.kwargs["input"]
         for index, name, peak in [(1, "a", "-2"), (3, "b", "-5")]:
             self.assertIn(f"Peak: {peak}", content[index]["text"])
             self.assertNotIn("File:", content[index]["text"])
             self.assertEqual(content[index + 1]["uri"], self.upload(name).uri)
         self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+
+    def test_waits_for_active_file_and_uses_its_uri(self):
+        client = Mock()
+        pending = self.upload("a", "PROCESSING")
+        pending.uri = None
+        client.files.upload.return_value = pending
+        client.files.get.side_effect = [pending, self.upload("a")]
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text="Clear.")
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen.time, "sleep"),
+        ):
+            self.assertEqual(listen.ask_gemini(self.before, "Listen", "test", ""), "Clear.")
+        self.assertEqual([c.kwargs["name"] for c in client.files.get.call_args_list], ["files/a", "files/a"])
+        content = client.interactions.create.call_args.kwargs["input"]
+        self.assertEqual(content[1]["uri"], self.upload("a").uri)
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_failed_processing_of_second_upload_stops_comparison_and_deletes_both(self):
+        client = Mock()
+        client.files.upload.side_effect = [self.upload("a"), self.upload("b", "PROCESSING")]
+        client.files.get.return_value = self.upload("b", "FAILED")
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen.time, "sleep"),
+        ):
+            error = self.cli_error(self.compare_args)
+        self.assertIn("FAILED", error)
+        self.assertIn("files/b", error)
+        client.interactions.create.assert_not_called()
+        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+
+    def test_file_processing_timeout_stops_inference_and_deletes_upload(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a", "PROCESSING")
+        client.files.get.return_value = self.upload("a", "PROCESSING")
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen, "time") as clock,
+        ):
+            def advance(seconds):
+                clock.monotonic.return_value += seconds
+
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = advance
+            error = self.cli_error(["--file", str(self.before), "--no-dsp"])
+        self.assertIn("timed out", error)
+        self.assertEqual(clock.monotonic.return_value, listen.FILE_READY_TIMEOUT_SECONDS)
+        self.assertEqual(client.files.get.call_args.kwargs["config"]["http_options"]["timeout"], 1000)
+        client.interactions.create.assert_not_called()
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_active_response_after_deadline_is_not_used(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a", "PROCESSING")
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen, "time") as clock,
+        ):
+            def late_response(**kwargs):
+                clock.monotonic.return_value = listen.FILE_READY_TIMEOUT_SECONDS + 1
+                return self.upload("a")
+
+            clock.monotonic.return_value = 0
+            client.files.get.side_effect = late_response
+            error = self.cli_error(["--file", str(self.before), "--no-dsp"])
+        self.assertIn("timed out", error)
+        client.interactions.create.assert_not_called()
+        client.files.delete.assert_called_once_with(name="files/a")
 
     def test_second_upload_failure_cleans_up_the_first_file(self):
         client = Mock()

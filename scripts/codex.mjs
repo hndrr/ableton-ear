@@ -29,10 +29,21 @@ function checkSamples(wav, start, end, format, path) {
   if ((end - start) / frameSize > MAX_SECONDS * rate) {
     throw new Error(`WAV exceeds 20 minutes. Export a shorter excerpt: ${path}`);
   }
-  const silence = encoding === 1 && bits === 8 ? 128 : 0;
-  if (wav.subarray(start, end).every(byte => byte === silence)) {
-    throw new Error(`Silent WAV recording: ${path}`);
+  if (encoding === 3) {
+    // IEEE float has two encodings for zero. Compare samples numerically.
+    const width = bits / 8;
+    if ((bits !== 32 && bits !== 64) || frameSize % width !== 0) {
+      throw new Error(`Invalid float WAV format: ${path}`);
+    }
+    for (let offset = start; offset < end; offset += width) {
+      const sample = bits === 32 ? wav.readFloatLE(offset) : wav.readDoubleLE(offset);
+      if (sample !== 0) return;
+    }
+  } else {
+    const silence = bits === 8 ? 128 : 0;
+    if (wav.subarray(start, end).some(byte => byte !== silence)) return;
   }
+  throw new Error(`Silent WAV recording: ${path}`);
 }
 
 async function readWav(path) {

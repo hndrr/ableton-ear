@@ -120,7 +120,7 @@ python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
   --goal "Make the kick more defined without losing bass weight."
 ```
 
-For large inputs the helper uploads recordings to the Gemini Files API and requests deletion after use, including on failure. If deletion fails, check the warning on stderr for the file name.
+For large inputs the helper uploads recordings to the Gemini Files API. It waits up to 60 seconds per file for the `ACTIVE` state. If processing fails or times out, the helper stops before requesting an assessment. It requests deletion of all uploads even on failure. If deletion fails, check the warning on stderr for the file name.
 
 ## Run the tests
 
