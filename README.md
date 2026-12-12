@@ -124,7 +124,9 @@ python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
 
 For both listening modes the helper sets [`store=False`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) to disable Gemini interaction history and sets a 180-second timeout on the assessment request.
 
-For large inputs the helper uploads recordings to the Gemini Files API. It polls for `ACTIVE` for up to 60 seconds per file, retrying temporary HTTP errors within that window. It accepts the last poll's result even if it arrives just after the deadline. If processing fails or times out, the helper skips the assessment. It requests deletion of all uploads even on failure. If deletion fails, check the warning on stderr for the file name.
+For large inputs the helper uploads recordings to the Gemini Files API. It polls for `ACTIVE` for up to 60 seconds per file, retrying temporary HTTP errors within that window. It accepts the last poll's result even if it arrives just after the deadline. If processing fails or times out, the helper skips the assessment.
+
+The helper requests deletion of all uploads even on failure. It sets HTTP timeouts of 120 seconds per upload request and 15 seconds per deletion request. If deletion fails, check the warning on stderr for the file name.
 
 ## Run the tests
 

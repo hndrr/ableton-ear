@@ -55,6 +55,12 @@ class ListenTest(unittest.TestCase):
             name=f"files/{name}", uri=f"https://example.invalid/{name}", mime_type="audio/wav", state=state
         )
 
+    def assert_deletions(self, client, *names):
+        self.assertEqual(
+            client.files.delete.call_args_list,
+            [call(name=name, config={"http_options": {"timeout": 15_000}}) for name in names],
+        )
+
     def test_cli_sends_both_wavs_in_one_request_and_prints_a_json_verdict(self):
         response = {"verdict": "keep", "reason": "The kick attack stands out in B."}
         client = Mock()
@@ -98,7 +104,7 @@ class ListenTest(unittest.TestCase):
             content = client.interactions.create.call_args.kwargs["input"]
             self.assertIn("Peak: -3 dB", content[0]["text"])
             self.assertEqual(content[1]["uri"], self.upload("a").uri)
-            client.files.delete.assert_called_once_with(name="files/a")
+            self.assert_deletions(client, "files/a")
 
     def test_single_clip_rejects_partial_or_empty_responses(self):
         for status, text in [("incomplete", "Partial critique"), ("completed", " ")]:
@@ -119,7 +125,7 @@ class ListenTest(unittest.TestCase):
             error = self.cli_error(["--file", str(self.before), "--no-dsp"])
         self.assertIn("HTTP 429", error)
         self.assertNotIn("private response body", error)
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_dsp_is_available_before_a_single_clip_request_times_out(self):
         client = Mock()
@@ -174,7 +180,7 @@ class ListenTest(unittest.TestCase):
             self.assertIn(f"Peak: {peak}", content[index]["text"])
             self.assertNotIn("File:", content[index]["text"])
             self.assertEqual(content[index + 1]["uri"], self.upload(name).uri)
-        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+        self.assert_deletions(client, "files/b", "files/a")
 
     def test_waits_for_active_file_and_uses_its_uri(self):
         client = Mock()
@@ -192,7 +198,7 @@ class ListenTest(unittest.TestCase):
         self.assertEqual([c.kwargs["name"] for c in client.files.get.call_args_list], ["files/a", "files/a"])
         content = client.interactions.create.call_args.kwargs["input"]
         self.assertEqual(content[1]["uri"], self.upload("a").uri)
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_failed_processing_of_second_upload_stops_comparison_and_deletes_both(self):
         client = Mock()
@@ -207,7 +213,7 @@ class ListenTest(unittest.TestCase):
         self.assertIn("FAILED", error)
         self.assertIn("files/b", error)
         client.interactions.create.assert_not_called()
-        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+        self.assert_deletions(client, "files/b", "files/a")
 
     def test_file_processing_timeout_stops_inference_and_deletes_upload(self):
         client = Mock()
@@ -228,7 +234,7 @@ class ListenTest(unittest.TestCase):
         self.assertEqual(clock.monotonic.return_value, listen.FILE_READY_TIMEOUT_SECONDS)
         self.assertEqual(client.files.get.call_args.kwargs["config"]["http_options"]["timeout"], 1000)
         client.interactions.create.assert_not_called()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_accepts_active_response_from_last_poll_started_before_deadline(self):
         client = Mock()
@@ -247,7 +253,7 @@ class ListenTest(unittest.TestCase):
             client.files.get.side_effect = late_response
             self.assertEqual(listen.ask_gemini(self.before, "Listen", "test", ""), "Clear.")
         client.files.get.assert_called_once()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_retries_transient_status_errors_without_reuploading(self):
         client = Mock()
@@ -265,7 +271,7 @@ class ListenTest(unittest.TestCase):
             self.assertEqual(listen.ask_gemini(self.before, "Listen", "test", ""), "Clear.")
         self.assertEqual(client.files.get.call_count, 3)
         client.files.upload.assert_called_once()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_repeated_transient_errors_do_not_extend_file_deadline(self):
         client = Mock()
@@ -290,7 +296,7 @@ class ListenTest(unittest.TestCase):
         budgets = [c.kwargs["config"]["http_options"]["timeout"] for c in client.files.get.call_args_list]
         self.assertEqual(budgets, [4000, 2000])
         client.interactions.create.assert_not_called()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_permanent_status_error_is_not_retried(self):
         client = Mock()
@@ -308,7 +314,31 @@ class ListenTest(unittest.TestCase):
         self.assertNotIn("private details", error)
         client.files.get.assert_called_once()
         client.interactions.create.assert_not_called()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
+
+    def test_file_timeouts_are_separate_from_assessment_and_cleanup_preserves_result(self):
+        client = Mock()
+        client.files.upload.side_effect = [self.upload("a"), self.upload("b")]
+        client.files.delete.side_effect = [TimeoutError("private details"), None]
+        verdict = {"verdict": "keep", "reason": "Clearer kick."}
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text=json.dumps(verdict))
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as warnings,
+        ):
+            self.run_comparison()
+        self.assertEqual(
+            client.files.upload.call_args_list,
+            [call(file=str(path), config={"http_options": {"timeout": 120_000}}) for path in (self.before, self.after)],
+        )
+        self.assertEqual(client.interactions.create.call_args.kwargs["timeout"], 180)
+        self.assert_deletions(client, "files/b", "files/a")
+        self.assertEqual(json.loads(output.getvalue()), verdict)
+        self.assertIn("WARNING:", warnings.getvalue())
+        self.assertIn("files/b", warnings.getvalue())
+        self.assertNotIn("private details", warnings.getvalue())
 
     def test_second_upload_failure_cleans_up_the_first_file(self):
         client = Mock()
@@ -318,7 +348,7 @@ class ListenTest(unittest.TestCase):
         self.assertIn("ERROR: Gemini upload failed", error)
         self.assertNotIn("private URL", error)
         client.interactions.create.assert_not_called()
-        client.files.delete.assert_called_once_with(name="files/a")
+        self.assert_deletions(client, "files/a")
 
     def test_cleanup_continues_and_preserves_request_failure(self):
         client = Mock()
@@ -331,7 +361,7 @@ class ListenTest(unittest.TestCase):
         self.assertIn("files/b", error)
         self.assertIn("ERROR: Gemini request failed", error)
         self.assertNotIn("private request details", error)
-        self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
+        self.assert_deletions(client, "files/b", "files/a")
 
     def test_invalid_file_and_comparison_options_are_rejected_before_capture_or_upload(self):
         invalid = [["--duration", "6"], ["--output", "out.wav"], ["--process", "ableton"], ["--all"]]

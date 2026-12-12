@@ -28,6 +28,9 @@ EAR_BIN = SCRIPT_DIR.parent / "build" / "ableton-ear"
 ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 # Leave room for the SDK's JSON envelope and response schema.
 INLINE_BUDGET = 18 * 1024 * 1024
+# Files API HTTP timeouts use milliseconds, unlike interactions.create.
+UPLOAD_TIMEOUT_MS = 120_000
+DELETE_TIMEOUT_MS = 15_000
 FILE_READY_TIMEOUT_SECONDS = 60
 ASSESSMENT_TIMEOUT_SECONDS = 180
 RETRYABLE_FILE_STATUS_CODES = (408, 429, 500, 502, 503, 504)
@@ -176,7 +179,10 @@ def gemini_call(action, function, **kwargs):
 
 def delete_upload(client, name: str) -> None:
     try:
-        gemini_call("file deletion", client.files.delete, name=name)
+        gemini_call(
+            "file deletion", client.files.delete, name=name,
+            config={"http_options": {"timeout": DELETE_TIMEOUT_MS}},
+        )
     except GeminiError as error:
         print(f"WARNING: {error} Check Gemini file {name}.", file=sys.stderr)
 
@@ -221,7 +227,10 @@ def audio_block(client, audio_path: Path, *, inline: bool, cleanup: ExitStack) -
             "data": base64.b64encode(audio_path.read_bytes()).decode("ascii"),
             "mime_type": mime_type,
         }
-    uploaded = gemini_call("upload", client.files.upload, file=str(audio_path))
+    uploaded = gemini_call(
+        "upload", client.files.upload, file=str(audio_path),
+        config={"http_options": {"timeout": UPLOAD_TIMEOUT_MS}},
+    )
     if not uploaded.name:
         raise GeminiError("Gemini returned no file name. Check the upload for manual deletion.")
     cleanup.callback(delete_upload, client, uploaded.name)
