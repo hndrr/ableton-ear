@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-EAR_BIN = SCRIPT_DIR.parent / "build" / "ableton-ear"
+RECORDER = SCRIPT_DIR / "record.sh"
 ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 # Leave room for the SDK's JSON envelope and response schema.
 INLINE_BUDGET = 18 * 1024 * 1024
@@ -80,11 +80,7 @@ COMPARE_RESPONSE_FORMAT = {
 
 
 def capture_live_audio(output_path: Path, duration: float, process: str, capture_all: bool) -> None:
-    if not EAR_BIN.exists():
-        print(f"ERROR: {EAR_BIN} not found. Run ./build.sh from the project or skill folder.", file=sys.stderr)
-        sys.exit(1)
-
-    cmd = [str(EAR_BIN), "--duration", str(duration), "--output", str(output_path)]
+    cmd = ["bash", str(RECORDER), "--duration", str(duration), "--output", str(output_path)]
     if capture_all:
         cmd.append("--all")
     else:

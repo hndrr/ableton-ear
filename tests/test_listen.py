@@ -1,5 +1,6 @@
 import base64
 from contextlib import redirect_stderr, redirect_stdout
+from importlib import import_module
 import io
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 import wave
 
-from scripts import listen
+listen = import_module("skills.ableton-ear.scripts.listen")
 
 
 class ListenTest(unittest.TestCase):
