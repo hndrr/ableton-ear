@@ -18,8 +18,6 @@ npx skills add hndrr/ableton-ear
 
 全プロジェクトで使うには `-g` を付けます。導入先は `-a codex` や `-a antigravity` で指定できます。
 
-旧版を手動で登録した場合は、インストール前に既存のリンクやフォルダを退避してください。
-
 ## 使い方
 
 **手元の WAV** はファイルのパスを伝えるだけです。Live や Producer Pal、録音ツールのビルドは不要です。

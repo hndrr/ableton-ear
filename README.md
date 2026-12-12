@@ -18,8 +18,6 @@ npx skills add hndrr/ableton-ear
 
 Add `-g` to install across projects. Use `-a codex` or `-a antigravity` to choose an agent.
 
-If you installed an older version manually, move the existing symlink or folder aside before installing.
-
 ## Usage
 
 **For WAV files**, give the agent the paths. You can skip Live, Producer Pal and the recorder build.
