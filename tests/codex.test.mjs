@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { emitWavs } from "../scripts/codex.mjs";
+import { emitWavs } from "../skills/ableton-ear/scripts/codex.mjs";
 
 // One stereo frame of 16-bit PCM at 48 kHz.
 const first = Buffer.from("UklGRigAAABXQVZFZm10IBAAAAABAAIAgLsAAADuAgAEABAAZGF0YQQAAADoAxj8", "base64");

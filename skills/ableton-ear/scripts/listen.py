@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-EAR_BIN = SCRIPT_DIR.parent / "build" / "ableton-ear"
+RECORDER = SCRIPT_DIR / "record.sh"
 ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 # Leave room for the SDK's JSON envelope and response schema.
 INLINE_BUDGET = 18 * 1024 * 1024
@@ -80,11 +80,7 @@ COMPARE_RESPONSE_FORMAT = {
 
 
 def capture_live_audio(output_path: Path, duration: float, process: str, capture_all: bool) -> None:
-    if not EAR_BIN.exists():
-        print(f"ERROR: {EAR_BIN} not found. Run ./build.sh from the project or skill folder.", file=sys.stderr)
-        sys.exit(1)
-
-    cmd = [str(EAR_BIN), "--duration", str(duration), "--output", str(output_path)]
+    cmd = ["bash", str(RECORDER), "--duration", str(duration), "--output", str(output_path)]
     if capture_all:
         cmd.append("--all")
     else:
@@ -244,9 +240,10 @@ def audio_block(client, audio_path: Path, *, inline: bool, cleanup: ExitStack) -
     }
 
 
-def request_gemini(model: str, parts: list[str | Path], *, compare: bool = False) -> str:
+def request_gemini(model: str, parts: list[str | Path], *, compare: bool = False, client=None) -> str:
     inline = fits_inline(parts)
-    client = gemini_call("client setup", gemini_client)
+    if client is None:
+        client = gemini_call("client setup", gemini_client)
     options = {"response_format": COMPARE_RESPONSE_FORMAT} if compare else {}
     with ExitStack() as cleanup:
         content = [
@@ -266,10 +263,10 @@ def request_gemini(model: str, parts: list[str | Path], *, compare: bool = False
         return text
 
 
-def ask_gemini(audio_path: Path, prompt: str, model: str, dsp_summary: str) -> str:
+def ask_gemini(audio_path: Path, prompt: str, model: str, dsp_summary: str, *, client=None) -> str:
     if dsp_summary:
         prompt = f"{prompt}\n\n[DSP measurements]\n{dsp_summary}"
-    return request_gemini(model, [prompt, audio_path])
+    return request_gemini(model, [prompt, audio_path], client=client)
 
 
 class ComparisonWav(NamedTuple):
@@ -283,8 +280,9 @@ def inspect_comparison_wav(path: Path) -> ComparisonWav:
     if path.suffix.lower() != ".wav":
         raise ValueError(f"Comparison input must be a WAV file: {path}")
     with wave.open(str(path), "rb") as clip:
-        if clip.getsampwidth() != 2:
-            raise ValueError(f"Comparison input must be 16-bit PCM: {path}")
+        width = clip.getsampwidth()
+        if width not in (2, 3):
+            raise ValueError(f"Comparison input must be 16-bit or 24-bit PCM: {path}")
         channels = clip.getnchannels()
         sample_rate = clip.getframerate()
         if sample_rate <= 0:
@@ -295,10 +293,18 @@ def inspect_comparison_wav(path: Path) -> ComparisonWav:
         for start in range(0, frames, 8192):
             count = min(8192, frames - start)
             data = clip.readframes(count)
-            if len(data) != count * channels * 2:
+            if len(data) != count * channels * width:
                 raise ValueError(f"Comparison input is truncated: {path}")
             has_signal = has_signal or any(data)
-            digest.update(data)
+            # Hash equivalent samples identically across bit depths. Only the
+            # digest uses this zero-padded little-endian representation.
+            if width == 2:
+                padded = bytearray(count * channels * 3)
+                padded[1::3] = data[::2]
+                padded[2::3] = data[1::2]
+                digest.update(padded)
+            else:
+                digest.update(data)
         if not has_signal:
             raise ValueError(f"Comparison input is silent or empty: {path}")
     return ComparisonWav(channels, sample_rate, frames / sample_rate, digest.digest())
@@ -380,6 +386,7 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     if args.goal is not None:
         parser.error("--goal requires --compare")
 
+    client = None
     tmp_file = None
     try:
         if args.file:
@@ -388,6 +395,8 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 print(f"ERROR: File not found: {audio_path}", file=sys.stderr)
                 sys.exit(1)
         else:
+            # Check the SDK and local credentials before building or recording.
+            client = gemini_call("client setup", gemini_client)
             if args.output:
                 audio_path = args.output.resolve()
             else:
@@ -405,7 +414,7 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             print(dsp_summary, flush=True)
 
         prompt = args.prompt if args.prompt is not None else DEFAULT_PROMPT
-        critique = ask_gemini(audio_path, prompt, args.model, dsp_summary)
+        critique = ask_gemini(audio_path, prompt, args.model, dsp_summary, client=client)
         print(f"\n--- Listening with {args.model} ---")
         print(critique)
     finally:

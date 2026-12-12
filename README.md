@@ -2,163 +2,115 @@
 
 English · [日本語](docs/ja/README.md)
 
-ableton-ear lets an agent listen to Ableton Live playback or WAV files and give feedback on the mix, timbre, groove and arrangement. In Codex, GPT-6.3 Astra can listen directly without a separate API key. For edits in Live, the agent can use [Producer Pal](https://producer-pal.org/) to try a change and check how it sounds. [Producer Pal on GitHub](https://github.com/adamjmurray/producer-pal)
+ableton-ear is an agent skill for listening to Ableton Live playback and local WAV files.\
+Ask for feedback on the mix, timbre, groove or arrangement.
 
-## Listen with GPT-6.3 Astra in Codex
+Connect [Producer Pal](https://producer-pal.org/) ([GitHub](https://github.com/adamjmurray/producer-pal)) to request edits in Live.\
+The agent listens to the same passage before and after each change to check the result.
 
-From the repository root, link this checkout into your [Codex skills folder](https://developers.openai.com/codex/skills). Keep the checkout in place while using the skill.
+## Install
+
+Run the [Skills CLI](https://github.com/vercel-labs/skills) in your project with Node.js 22.20 or later.
 
 ```sh
-(
-  skill_dir="$HOME/.agents/skills/ableton-ear"
-  if [ ! -f SKILL.md ] || [ ! -f scripts/codex.mjs ]; then
-    echo "Run this from the updated ableton-ear repository root." >&2
-    exit 1
-  elif [ "$skill_dir" -ef "$PWD" ]; then
-    echo "This checkout is already installed."
-  elif [ -L "$skill_dir" ] || [ -e "$skill_dir" ]; then
-    ls -ld "$skill_dir" >&2
-    echo "Move the existing entry aside before installing this checkout." >&2
-    exit 1
-  else
-    mkdir -p "$HOME/.agents/skills" && ln -s "$PWD" "$skill_dir"
-  fi
-)
+npx skills add hndrr/ableton-ear
 ```
 
-If the installer shows an old or broken link, move the link itself to a backup location outside the skills folder and rerun the block. If it shows a regular file or directory, check for local changes and back it up before moving it.
+Add `-g` to install across projects. Use `-a codex` or `-a antigravity` to choose an agent.
 
-Select GPT-6.3 Astra in a Codex session with `node_repl` audio input. Try one of these requests.
+## Usage
 
-- “Listen to `mix.wav`. Does the bass cover the kick? Where do you hear it?”
-- “Listen to what's playing in Live. How does the groove change when the synth comes in?”
-- “Compare `before.wav` and `after.wav`. Is the vocal clearer in the second mix?”
-- “Lower the bass a little in Live. Keep the change only if the kick comes through more clearly without thinning out the mix.”
+**For WAV files**, give the agent the paths. You can skip Live, Producer Pal and the recorder build.
 
-**For existing WAVs**, give Codex the file paths. This works without Live, Producer Pal, a Swift build or Python packages. The [skill](SKILL.md#listen-in-codex-with-gpt-63-astra) passes the WAVs into the current session with `nodeRepl.emitAudio`. If audio input is unavailable, the agent tells you. It won't automatically send your recordings to Gemini.
+- “Listen to `mix.wav`. Does the bass cover the kick?”
+- “Compare `before.wav` and `after.wav`. Which vocal is easier to understand?”
 
-For long recordings, export the passage you want to hear. The helper uses [Astra's audio input limits](https://developers.openai.com/api/docs/guides/audio-understanding) as local checks. It allows up to 20 minutes of PCM per clip, 50 MiB per encoded audio URL and 64 MiB of WAV files per call. A session with earlier audio may have less room.
+**For Live playback**, play the section you want to check.\
+Connect Producer Pal to [Codex](https://producer-pal.org/installation/chatgpt-app) or [Antigravity](https://producer-pal.org/installation/antigravity) to let the agent control playback, solo tracks or adjust the mix.
 
-**For Live playback**, use macOS 14.2 or later, build the recorder with `./build.sh` (Xcode Command Line Tools or Xcode), and allow system audio recording when prompted. You can play the section yourself. To let Codex choose the section, solo a track or edit the mix, [connect Producer Pal to Codex](https://producer-pal.org/installation/chatgpt-app).
+- “How does the groove change when the synth comes in?”
+- “Lower the bass a little. Keep the change if the kick comes through without thinning out the mix.”
 
-## How the agent checks a requested edit
+### Listening options
 
-An A/B comparison means listening to the same passage before (A) and after (B) an edit. A request for feedback alone leaves the mix untouched.
+| Environment | How to listen |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/skills) | Select GPT-6.3 Astra in a session with `node_repl` audio input. No separate API key is needed. |
+| [Antigravity](https://antigravity.google/docs/skills) | Invoke `/ableton-ear` in a session where `read_file` delivers audio. |
+| [Gemini API](docs/cli.md#listen-through-gemini) | The bundled Python helper sends recordings to Gemini. Requires an API key. |
 
-1. Use Producer Pal to select the tracks and section to audition, then start playback.
-2. Capture the baseline as a WAV file and note the original value of the setting you want to try.
-3. Check that the original value still holds, apply one change with Producer Pal, verify it and capture the same passage again.
-4. Keep the change if the audio clearly improves. Otherwise restore the original value only if the agent can verify its change is still in place. On a conflict, leave the parameter untouched and report it. Always restore the playback, loop and solo settings used for auditioning, even when keeping the edit. [Agent instructions](SKILL.md#run-an-ab-edit-loop)
+If direct audio input is unavailable, the agent tells you. It won't automatically send recordings to Gemini.
 
-The recorder uses macOS Core Audio Process Tap. It captures Live's audio without a virtual audio driver or changes to the Live Set for recording. [Apple's Core Audio Tap documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
+<details>
+<summary>Long WAV files in Codex</summary>
+
+The [Codex helper](skills/ableton-ear/scripts/codex.mjs) checks [Astra's audio input limits](https://developers.openai.com/api/docs/guides/audio-understanding) before passing audio to `nodeRepl.emitAudio`.
+
+- 20 minutes of PCM per clip
+- 50 MiB per encoded audio URL
+- 64 MiB of WAV files per call
+
+A session with earlier audio may have less room. Export a shorter excerpt if needed.
+
+</details>
+
+### Recording from Live
+
+- Ableton Live on macOS 14.2 or later
+- Xcode Command Line Tools or Xcode with a macOS 14.2 or later SDK
+- System audio recording permission for the host app
+
+The recorder builds automatically on first use.\
+It uses [Core Audio Process Tap](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps) without a virtual audio driver or an extra recording track in Live.
+
+### How the agent checks a requested edit
+
+The agent changes the mix only when you ask for an edit.
+
+1. Save the original parameter value and record the baseline.
+2. Check that the value still matches, then try one change with Producer Pal.
+3. Verify the change, record the same passage again and compare both takes.
+4. Keep a clear improvement. Otherwise, restore the original value only after verifying that the agent's own change is still in place.
+
+If there's a conflict, the agent leaves the current value alone and reports it.\
+It always restores the playback, loop and solo settings changed for auditioning.
+
+[Full editing procedure](skills/ableton-ear/references/edits.md)
 
 ## Comparison with Producer Pal's audio skills
 
-Producer Pal provides two companion skills for this workflow. `ableton-export-audio` renders audio from Live. `ableton-analyze-audio` sends an existing audio file to Gemini for feedback. [Official export skill](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-export-audio/SKILL.md) · [Official analysis skill](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-analyze-audio/SKILL.md)
+| Goal | What to use |
+| --- | --- |
+| Compare short passages while editing | `ableton-ear` captures Live's stereo output in real time as 16-bit PCM WAV |
+| Render the entire arrangement as MP3 | [`ableton-export-audio`](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-export-audio/SKILL.md) |
+| Send an audio file to Gemini for feedback | [`ableton-analyze-audio`](https://github.com/adamjmurray/producer-pal/blob/main/examples/skills/ableton-analyze-audio/SKILL.md) with an API key |
+| Specify a bar range or deliver a 24-bit WAV | [Live's Export Audio/Video dialog](https://www.ableton.com/en/live-manual/12/managing-files-and-sets/#exporting-audio-and-video) |
 
-| | `ableton-ear` | Producer Pal export and analysis skills |
-| --- | --- | --- |
-| Audio capture | Uses Core Audio Process Tap to record Live's stereo output in real time as 16-bit PCM WAV. | Uses AppleScript to control the Export Audio/Video dialog in Live 12 and render an MP3. |
-| Range and time | Captures the current playback for the requested duration. A six-second check takes about six seconds of playback. | Renders the full arrangement length, even for a single track or Session clip. The MP3 can include silence. Offline rendering can finish faster than playback. |
-| UI and permissions | Uses macOS system audio recording permission. Capture runs in the background, independent of Live's UI language and keyboard shortcuts. | Uses macOS Accessibility permission. Live stays in the foreground, and the script assumes the English UI and default shortcuts. |
-| Listening and measurements | Codex with GPT-6.3 Astra and Antigravity with audio-capable `read_file` can listen directly. Peak, RMS, crest factor and six-band energy are measured locally. The optional `listen.py` uses the Gemini API. | Export needs no API key. The analysis skill uses a Gemini API key to send the file and get qualitative feedback. |
+You can install [Producer Pal's companion skills](https://producer-pal.org/guide/skills#companion-skills) alongside `ableton-ear`.
 
-- **Check a sound during editing.** Use `ableton-ear` to capture a few seconds of a soloed track or the mix, then repeat the check after an edit.
-- **Render a whole-arrangement MP3 for review.** Use `ableton-export-audio`. Use `ableton-analyze-audio` if you want Gemini feedback on the rendered file.
-- **Deliver a WAV with a precise bar range or a specific bit depth such as 24-bit.** Use Live's Export Audio/Video dialog to set the render start, length, and PCM format. Rendering time depends on the Set, and routing through external hardware can require real-time rendering. [Ableton Live export manual](https://www.ableton.com/en/live-manual/12/managing-files-and-sets/#exporting-audio-and-video)
+<details>
+<summary>Recording versus rendering</summary>
 
-You can install both Producer Pal audio skills alongside `ableton-ear` using Producer Pal's `producer-pal-all-skills.zip`. [Producer Pal companion skills and download](https://producer-pal.org/guide/skills#companion-skills)
+`ableton-ear` records the requested duration in the background, independent of Live's UI language and keyboard shortcuts.
 
-## Set up Antigravity
+`ableton-export-audio` uses AppleScript to control Live 12's export dialog in the foreground. It requires macOS Accessibility permission, the English UI and default shortcuts.
 
-Recording requires macOS 14.2 or later and Ableton Live. Building the recorder requires Xcode Command Line Tools or Xcode with a macOS 14.2 or later SDK. Use Python 3.11 or later for the Python examples.
+Even a single track or Session clip renders at full arrangement length, which may include silence. Offline rendering can finish faster than playback. External hardware may require real-time rendering.
 
-Connect Producer Pal to Antigravity first. Its guide covers the Ableton Live requirements and connection steps. [Producer Pal setup for Antigravity](https://producer-pal.org/installation/antigravity)
-
-Run these commands from the repository root to install ableton-ear as a global Antigravity skill. [Antigravity skill locations](https://antigravity.google/docs/skills)
-
-```sh
-skill_dir="$HOME/.gemini/config/skills/ableton-ear"
-mkdir -p "$skill_dir/src" "$skill_dir/scripts"
-cp SKILL.md build.sh requirements.txt LICENSE "$skill_dir/"
-cp src/Info.plist src/main.swift "$skill_dir/src/"
-cp scripts/analyze.py scripts/listen.py "$skill_dir/scripts/"
-(cd "$skill_dir" && ./build.sh)
-```
-
-In Antigravity, invoke `/ableton-ear` or ask the agent to verify how its Producer Pal edits sound. When the session supports WAV input, the agent can listen to the recording directly. [Agent instructions](SKILL.md)
-
-## Audition through Gemini
-
-In a session configured to use the Gemini API, `scripts/listen.py` sends the audio to Gemini and returns the assessment to the agent on stdout. Install the Python dependencies and set the API key in the agent's environment.
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install -r requirements.txt
-export GEMINI_API_KEY="YOUR_API_KEY"
-```
-
-While Live is playing, the agent can capture and audition a section in one command.
-
-```sh
-python3 ./scripts/listen.py --duration 6
-```
-
-Use `--file` with an existing WAV or MP3. This mode runs without building the Swift recorder. The default assessment is in English. Use `--prompt` to supply your own instructions, including the response language.
-
-```sh
-python3 ./scripts/listen.py --file ./capture.wav --prompt "Check the timing and level balance between the drums and vocals."
-```
-
-The default model is `gemini-4-hydrogen`. Use `--model` to select another model and `--output` to save a WAV when capturing live audio. [Gemini audio input guide](https://aistudio.google.com/docs/audio)
-
-Recording options (`--duration`, `--output`, `--process`, `--all`) cannot be used with `--file` or `--compare`. For a single clip, the helper prints any available DSP measurements before requesting an assessment, so you can still see them if the request fails.
-
-For an A/B comparison, send two captures of the same passage and name the audible goal. The helper prints a JSON verdict. The agent follows the [same checks](SKILL.md#run-an-ab-edit-loop) before keeping the change on `keep` or restoring the saved value on `revert`, `inconclusive` or a comparison error.
-
-```sh
-python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
-  --goal "Make the kick more defined without losing bass weight."
-```
-
-For both listening modes the helper sets [`store=False`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) to disable Gemini interaction history and sets a 180-second timeout on the assessment request.
-
-For large inputs the helper uploads recordings to the Gemini Files API. It polls for `ACTIVE` for up to 60 seconds per file, retrying temporary HTTP errors within that window. It accepts the last poll's result even if it arrives just after the deadline. If processing fails or times out, the helper skips the assessment.
-
-The helper requests deletion of all uploads even on failure. It sets HTTP timeouts of 120 seconds per upload request and 15 seconds per deletion request. If deletion fails, check the warning on stderr for the file name.
-
-## Run the tests
-
-From the repository root, run both suites with Python 3.11+ and Node.js 22+. They use temporary recordings and mock the external services. No Live installation or API key is needed.
-
-```sh
-python3 -m unittest
-node --test
-```
-
-## Check recording and analysis
-
-Run these commands from the repository root to check the recording and analysis tools before integrating them with an agent. Run `xcode-select --install` first if you need the command-line tools.
-
-```sh
-./build.sh
-./build/ableton-ear --list
-# Run while Live is playing
-./build/ableton-ear --duration 6 --output capture.wav
-python3 ./scripts/analyze.py capture.wav
-```
-
-Use a new filename for the recording. If macOS prompts for system audio recording permission, grant it to the app running the recorder. If the WAV is silent, check that permission and confirm Live is playing. Playback remains audible through your speakers or headphones while recording.
-
-Use `--process` with part of a bundle ID to capture another app, or `--all` to capture system-wide audio. `analyze.py` reports peak, RMS, crest factor, and the energy balance across six frequency bands for 16-bit PCM WAV files.
+</details>
 
 ## Repository layout
 
-- `src/` contains the Swift recorder and its audio recording permission description.
-- `scripts/` contains the Codex audio helper (`codex.mjs`), local WAV analyzer (`analyze.py`) and Gemini helper (`listen.py`).
-- `build/` is generated by the build and contains the macOS executable `ableton-ear`.
+The installable skill lives in [`skills/ableton-ear/`](skills/ableton-ear).
+
+| Path | Purpose |
+| --- | --- |
+| [`SKILL.md`](skills/ableton-ear/SKILL.md) | Entry point for the agent |
+| [`references/`](skills/ableton-ear/references) | Listening and editing procedures |
+| [`scripts/`](skills/ableton-ear/scripts) | Recording, playback analysis and listening helpers |
+
+[Check recording and analysis](docs/cli.md#check-recording-and-analysis) · [Set up Gemini](docs/cli.md#listen-through-gemini) · [Run the tests](docs/cli.md#run-the-tests)
 
 ## License
 
-MIT. [License text](LICENSE)
+[MIT](LICENSE)
