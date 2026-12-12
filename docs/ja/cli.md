@@ -20,8 +20,11 @@ export GEMINI_API_KEY="YOUR_API_KEY"
 エージェントから使う場合も、この Python 環境と API キーを利用できるようにします。
 
 ```sh
-# 再生中の Live を 6 秒録音して試聴
-python3 scripts/listen.py --duration 6
+# 再生前に初回ビルドを済ませ、一覧に Live があることを確認
+bash scripts/record.sh --list
+
+# Live で再生を始めてから 6 秒録音して試聴
+python3 scripts/listen.py --duration 6 --prompt "ベースでキックが埋もれていない？"
 
 # 手元の WAV や MP3 を試聴
 python3 scripts/listen.py --file /path/to/mix.wav --prompt "ドラムと歌の音量バランスを日本語で教えて"
@@ -38,7 +41,7 @@ python3 scripts/listen.py --compare /path/to/before.wav /path/to/after.wav \
 - `--output` で録音を WAV に保存します。録音用の `--duration`、`--output`、`--process`、`--all` は `--file`、`--compare` と併用できません。
 - 単体試聴では、取得できた計測値を評価前に表示します。API 呼び出しに失敗しても確認できます。
 
-比較にはチャンネル数とサンプルレートが同じ 16-bit PCM WAV を 2 本使います。長さの差は 0.25 秒以内です。\
+比較には 16-bit または 24-bit の PCM WAV を 2 本使います。チャンネル数とサンプルレートをそろえ、長さの差は 0.25 秒以内にします。\
 `--compare` は判定と理由を JSON で返します。エージェントは[編集手順](skill.md#編集前後を聴き比べるab-比較)に従い、`keep` なら採用、`revert`、`inconclusive`、比較失敗なら復元を試みます。
 
 ### 音声データの扱い
@@ -58,12 +61,16 @@ python3 scripts/listen.py --compare /path/to/before.wav /path/to/after.wav \
 ## 録音と解析の動作確認
 
 [録音環境](README.md#live-の録音に必要なもの)を用意し、リポジトリのルートで実行します。\
-開発ツールは `xcode-select --install` で導入できます。初回のビルド後、実行ファイルはユーザーのキャッシュに保存されます。
+開発ツールは `xcode-select --install` で導入できます。
 
-Live を再生し、保存先には新しいファイル名を指定してください。既存のファイルは上書きされます。
+初回のビルド先は `~/Library/Caches/ableton-ear/` です。`XDG_CACHE_HOME` を設定している場合は `$XDG_CACHE_HOME/ableton-ear/` を使います。\
+ビルドが成功すると、同じ CPU 向けの古い実行ファイルと一時ファイルを整理します。
+
+録音には新しいファイル名を指定してください。既存のファイルは上書きされます。
 
 ```sh
 bash skills/ableton-ear/scripts/record.sh --list
+# ビルドが終わったら Live で再生を開始
 bash skills/ableton-ear/scripts/record.sh --duration 6 --output capture.wav
 python3 skills/ableton-ear/scripts/analyze.py capture.wav
 ```
@@ -71,7 +78,7 @@ python3 skills/ableton-ear/scripts/analyze.py capture.wav
 録音中もスピーカーやヘッドホンから音が出ます。無音の場合は録音権限と Live の再生状態を確認します。\
 別のアプリを録るには `--process` にバンドル ID の一部を指定します。`--all` はシステム全体を録音します。
 
-`analyze.py` は 16-bit PCM WAV のピーク、RMS、クレストファクター、6 帯域のエネルギーをローカルで計測します。
+`analyze.py` は 16-bit と 24-bit の PCM WAV に対応し、ピーク、RMS、クレストファクター、6 帯域のエネルギーをローカルで計測します。
 
 ## 自動テスト
 

@@ -1,17 +1,23 @@
 import base64
 from contextlib import redirect_stderr, redirect_stdout
-from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
+import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 import wave
 
-listen = import_module("skills.ableton-ear.scripts.listen")
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills" / "ableton-ear" / "scripts"
+spec = spec_from_file_location("listen", SCRIPTS / "listen.py")
+listen = module_from_spec(spec)
+with patch.object(sys, "dont_write_bytecode", True):
+    spec.loader.exec_module(listen)
 
 
 class ListenTest(unittest.TestCase):
@@ -28,10 +34,10 @@ class ListenTest(unittest.TestCase):
         ]
 
     @staticmethod
-    def write_wav(path, *, sample, rate=48000, frames=None):
+    def write_wav(path, *, sample, rate=48000, frames=None, width=2):
         with wave.open(str(path), "wb") as clip:
-            clip.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-            clip.writeframes(struct.pack("<h", sample) * (rate // 8 if frames is None else frames))
+            clip.setparams((1, width, rate, 0, "NONE", "not compressed"))
+            clip.writeframes(sample.to_bytes(width, "little", signed=True) * (rate // 8 if frames is None else frames))
 
     def run_comparison(self):
         with patch("sys.argv", ["listen.py", *self.compare_args]):
@@ -153,14 +159,85 @@ class ListenTest(unittest.TestCase):
         with (
             patch("sys.argv", ["listen.py", "--no-dsp"]),
             patch.object(listen, "capture_live_audio") as capture,
-            patch.object(listen, "ask_gemini", return_value="Clear kick."),
+            patch.object(listen, "gemini_client") as setup,
+            patch.object(listen, "ask_gemini", return_value="Clear kick.") as ask,
             redirect_stdout(io.StringIO()) as output,
         ):
             listen.main()
         path, duration, process, capture_all = capture.call_args.args
         self.assertEqual((duration, process, capture_all), (6.0, "ableton", False))
+        setup.assert_called_once_with()
+        self.assertIs(ask.call_args.kwargs["client"], setup.return_value)
         self.assertFalse(path.exists())
         self.assertIn("Clear kick.", output.getvalue())
+
+    def test_live_checks_sdk_and_key_before_recording(self):
+        with patch.object(listen, "capture_live_audio") as capture, patch.dict(os.environ, clear=True):
+            for google, message in [(None, "google-genai"), (SimpleNamespace(genai=Mock()), "GEMINI_API_KEY")]:
+                with self.subTest(message=message), patch.dict(sys.modules, {"google": google}):
+                    error = self.cli_error(["--duration", "6", "--output", str(self.before)])
+                    self.assertIn(message, error)
+                    capture.assert_not_called()
+
+    def test_recorder_path_source_selection_and_exit_code(self):
+        recorder = SCRIPTS / "record.sh"
+        self.assertTrue(recorder.is_file())
+        output = self.before.with_name("Live take.wav")
+        expected = ["bash", str(recorder), "--duration", "7.5", "--output", str(output)]
+        for capture_all, flags in [(False, ["--process", "other.app"]), (True, ["--all"])]:
+            with self.subTest(flags=flags), patch.object(listen.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                listen.capture_live_audio(output, 7.5, "other.app", capture_all)
+                run.assert_called_once_with(expected + flags, check=False)
+        with patch.object(listen.subprocess, "run", return_value=SimpleNamespace(returncode=42)):
+            with self.assertRaises(SystemExit) as error:
+                listen.capture_live_audio(output, 7.5, "other.app", False)
+            self.assertEqual(error.exception.code, 42)
+
+    def test_cli_passes_question_to_gemini(self):
+        question = "キックがベースに埋もれるのはどこ？"
+        client = Mock()
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text="Clear.")
+        with (
+            patch("sys.argv", ["listen.py", "--file", str(self.before), "--prompt", question, "--no-dsp"]),
+            patch.object(listen, "gemini_client", return_value=client),
+            redirect_stdout(io.StringIO()),
+        ):
+            listen.main()
+        self.assertEqual(client.interactions.create.call_args.kwargs["input"][0]["text"], question)
+
+    def test_24_bit_comparison_preserves_low_bits_order_and_originals(self):
+        self.write_wav(self.before, sample=-4194304, width=3)
+        self.write_wav(self.after, sample=-4194303, width=3)
+        originals = [path.read_bytes() for path in (self.before, self.after)]
+        client = Mock()
+        client.interactions.create.return_value = SimpleNamespace(
+            status="completed", output_text=json.dumps({"verdict": "revert", "reason": "No audible change."}),
+        )
+        with patch.object(listen, "gemini_client", return_value=client), redirect_stdout(io.StringIO()):
+            self.run_comparison()
+        parts = client.interactions.create.call_args.kwargs["input"]
+        self.assertEqual([base64.b64decode(parts[i]["data"]) for i in (2, 4)], originals)
+        self.assertEqual([path.read_bytes() for path in (self.before, self.after)], originals)
+        self.assertIn("Peak: -6.0 dBFS", listen.run_dsp_analysis(self.before))
+
+    def test_mixed_depth_equivalent_samples_do_not_trigger_an_upload(self):
+        self.write_wav(self.before, sample=-1000)
+        self.write_wav(self.after, sample=-1000 * 256, width=3)
+        with patch.object(listen, "gemini_client") as client, redirect_stdout(io.StringIO()) as output:
+            self.run_comparison()
+        self.assertEqual(json.loads(output.getvalue())["verdict"], "revert")
+        client.assert_not_called()
+
+    def test_invalid_24_bit_and_unsupported_width_stop_before_upload(self):
+        with patch.object(listen, "gemini_client") as client:
+            self.write_wav(self.after, sample=0, width=3)
+            self.assertIn("silent", self.cli_error(self.compare_args))
+            self.after.write_bytes(self.after.read_bytes()[:-1])
+            self.assertIn("truncated", self.cli_error(self.compare_args))
+            self.write_wav(self.after, sample=1, width=4)
+            self.assertIn("16-bit or 24-bit PCM", self.cli_error(self.compare_args))
+            client.assert_not_called()
 
     def test_uploads_both_clips_and_pairs_dsp_with_the_correct_recording(self):
         client = Mock()

@@ -26,20 +26,27 @@ def analyze_wav(path):
         nframes = wf.getnframes()
         raw = wf.readframes(nframes)
 
-    if sw != 2:
+    if len(raw) != nframes * ch * sw:
+        sys.exit(f"Truncated WAV: {path}")
+    if sw == 2:
+        samples = (value for (value,) in struct.iter_unpack("<h", raw))
+    elif sw == 3:
+        # Signed high 16 bits and unsigned low byte of each little-endian sample.
+        samples = ((high << 8) | low for low, high in struct.iter_unpack("<Bh", raw))
+    else:
         print(f"Unsupported sample width: {sw} bytes")
         sys.exit(1)
 
     total_samples = nframes * ch
-    samples = struct.unpack(f"<{total_samples}h", raw)
+    full_scale = 1 << (8 * sw - 1)
     # Mix to mono float [-1, 1]
     mono = []
     peak = 0.0
     sq_sum = 0.0
-    for i in range(0, total_samples, ch):
+    for _ in range(nframes):
         acc = 0.0
-        for c in range(ch):
-            v = samples[i + c] / 32768.0
+        for _ in range(ch):
+            v = next(samples) / full_scale
             av = abs(v)
             if av > peak:
                 peak = av

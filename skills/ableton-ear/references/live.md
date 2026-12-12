@@ -9,7 +9,7 @@ Recording Live requires macOS 14.2 or later and system audio recording permissio
    - Full mix check: ensure all tracks have `solo=false`
 2. **Start playback** at the target section:
    - `ppal-playback(action="play-arrangement", startTime="21|1", loop=true, loopStart="21|1", loopEnd="29|1")`
-3. **Capture 4–8 seconds of live audio** from Ableton Live:
+3. **Capture the passage.** For a quick listen, 4–8 seconds is usually enough. For [A/B edits](edits.md), replace the example duration with the time needed for two full loops plus a margin for startup.
    ```bash
    capture_dir="$(mktemp -d)"
    wav_path="$capture_dir/ableton_capture.wav"

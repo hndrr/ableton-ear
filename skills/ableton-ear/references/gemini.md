@@ -1,14 +1,18 @@
 # Audition through Gemini
 
-When the session is set up to use the Gemini API, pass the WAV you just captured to the helper. It sends the audio to Gemini and returns the assessment on stdout. The environment needs the dependencies from `scripts/requirements.txt` and a Gemini API key. Run commands from the skill folder.
+Use this helper only when the session is configured to send audio to Gemini. Run it from the skill folder with the dependencies in `scripts/requirements.txt` and a Gemini API key.
+
+Pass the user's listening question as a single quoted `--prompt` argument. Replace the example question and path. Omit `--prompt` for general feedback.
 
 ```bash
-python3 ./scripts/listen.py --file /path/to/capture.wav
+python3 scripts/listen.py --file /path/to/capture.wav --prompt "Does the bass mask the kick?"
 ```
 
 ## Compare through Gemini
 
-The command sends both WAVs together and prints a JSON object with a `verdict` and an audible `reason`. For `keep`, follow [step 5 of the edit procedure](edits.md) to keep the change. For `revert`, `inconclusive` or a failed command, follow the same step to check whether it is safe to restore.
+Compare the same passage in the user's order. Use 16-bit or 24-bit PCM WAVs with the same channel count and sample rate, within 0.25 seconds of each other in duration. Pass the user's goal with `--goal`.
+
+The helper returns a JSON `verdict` and `reason`. For a requested Live edit, follow [step 5 of the edit procedure](edits.md) to verify whether to keep the change on `keep` or restore it on `revert`, `inconclusive` or failure.
 
 ```bash
 python3 ./scripts/listen.py --compare /path/to/before.wav /path/to/after.wav \

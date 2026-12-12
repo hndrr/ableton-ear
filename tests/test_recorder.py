@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -35,9 +36,24 @@ chmod +x "$2"
 
     def record(self, *args, **env):
         return subprocess.run(
-            ["bash", str(self.scripts / "record.sh"), *args],
+            ["bash", str(self.scripts.relative_to(self.root) / "record.sh"), *args],
             cwd=self.root, env={**self.env, **env}, capture_output=True, text=True,
         )
+
+    def test_relative_path_ignores_exported_cdpath(self):
+        result = self.record("--list", CDPATH=".:/tmp")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "--list\n")
+
+    def test_missing_compiler_prints_setup_instructions(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in ("bash", "dirname", "uname", "cat", "shasum", "cut"):
+            (tools / name).symlink_to(shutil.which(name))
+        result = self.record("--list", PATH=str(tools))
+        self.assertEqual(result.returncode, 127, result.stderr)
+        self.assertIn("xcode-select --install", result.stderr)
+        self.assertIn("macOS 14.2", result.stderr)
 
     def test_builds_once_per_source_version_and_forwards_arguments(self):
         for args in (["--list"], ["--duration", "6", "--output", "mix A.wav"]):
@@ -54,5 +70,27 @@ chmod +x "$2"
     def test_retries_after_failed_build(self):
         failure = self.record("--list", FAIL_BUILD="1")
         self.assertEqual(failure.returncode, 42)
+        self.assertIn("xcode-select --install", failure.stderr)
         self.assertFalse(list((self.root / "cache dir").rglob("build.*")))
         self.assertEqual(self.record("--list").stdout, "--list\n")
+
+    def test_only_stale_recorder_files_are_pruned_after_a_successful_build(self):
+        cache = self.root / "cache dir" / "ableton-ear"
+        old = cache / (platform.machine() + "-" + "a" * 64)
+        other = cache / ("other-" + "b" * 64)
+        old.mkdir(parents=True)
+        other.mkdir()
+        stale = [old / "ableton-ear", old / "build.01234567"]
+        untouched = [old / "notes", other / "ableton-ear"]
+        for path in stale + untouched:
+            path.touch()
+            os.utime(path, (1, 1))
+        recent = old / "build.abcdefgh"
+        recent.touch()
+        os.utime(old, (1, 1))
+        os.utime(other, (1, 1))
+        self.assertEqual(self.record("--list", FAIL_BUILD="1").returncode, 42)
+        self.assertTrue(all(path.exists() for path in stale))
+        self.record("--list").check_returncode()
+        self.assertFalse(any(path.exists() for path in stale))
+        self.assertTrue(all(path.exists() for path in [*untouched, recent]))
