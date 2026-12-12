@@ -9,10 +9,24 @@ ableton-ear は、エージェントに Ableton Live の再生音や手元の WA
 リポジトリのルートで次のコマンドを実行し、[Codex のスキル用フォルダ](https://developers.openai.com/codex/skills)にシンボリックリンクを作ります。スキルを使う間は、このリポジトリを同じ場所に置いてください。
 
 ```sh
-mkdir -p "$HOME/.agents/skills"
-skill_dir="$HOME/.agents/skills/ableton-ear"
-test -e "$skill_dir" || ln -s "$PWD" "$skill_dir"
+(
+  skill_dir="$HOME/.agents/skills/ableton-ear"
+  if [ ! -f SKILL.md ] || [ ! -f scripts/codex.mjs ]; then
+    echo "最新版の ableton-ear のルートで実行してください。" >&2
+    exit 1
+  elif [ "$skill_dir" -ef "$PWD" ]; then
+    echo "このフォルダはすでに登録されています。"
+  elif [ -L "$skill_dir" ] || [ -e "$skill_dir" ]; then
+    ls -ld "$skill_dir" >&2
+    echo "既存の設置先を退避してから再実行してください。" >&2
+    exit 1
+  else
+    mkdir -p "$HOME/.agents/skills" && ln -s "$PWD" "$skill_dir"
+  fi
+)
 ```
+
+古いフォルダへのリンクやリンク切れが表示されたら、リンク自体をスキル用フォルダの外に移してから、上のコマンドをもう一度実行します。通常のファイルやフォルダがある場合は、手元の変更を確認し、バックアップを取ってから移動してください。
 
 Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。試聴には `node_repl` の音声入力が使えるセッションが必要です。
 
@@ -31,8 +45,8 @@ Codex で GPT-6.3 Astra を選び、たとえば次のように頼みます。�
 
 1. Producer Pal で確認したいトラックと区間を選び、Live を再生します。
 2. 変更前の音を WAV に録音し、試す設定の元の値を控えます。
-3. Producer Pal で一つだけ変更を試し、同じ区間を録り直します。
-4. 前後を聴き比べ、明確に改善した変更を残します。採用できない場合は、Producer Pal で元の値に戻します。試聴のために変更した設定も復元します。[エージェントの手順](skill.md)
+3. 元の値が変わっていないことを確認してから、Producer Pal で一つだけ変更を試します。変更が反映されたことを確認し、同じ区間を録り直します。
+4. 前後を聴き比べ、明確に改善した変更を残します。採用しない場合は、自分が設定した値が残っていることを確認してから元に戻します。競合があれば現在値を保ち、その旨を報告します。採否にかかわらず、試聴のために変更した再生、ループ、ソロの設定は元に戻します。[エージェントの手順](skill.md)
 
 録音には macOS の Core Audio Process Tap を使います。仮想オーディオドライバの導入や、録音のための Live プロジェクトの変更は不要です。[Apple の Core Audio Tap ドキュメント](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -97,7 +111,7 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカ
 
 既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
 
-A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは `keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は Producer Pal で元の値に戻します。
+A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは[上記と同じ手順](skill.md)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
 
 ```sh
 python3 ./scripts/listen.py --compare ./before.wav ./after.wav \

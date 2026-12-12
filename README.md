@@ -9,10 +9,24 @@ ableton-ear lets an agent listen to Ableton Live playback or WAV files and give 
 From the repository root, link this checkout into your [Codex skills folder](https://developers.openai.com/codex/skills). Keep the checkout in place while using the skill.
 
 ```sh
-mkdir -p "$HOME/.agents/skills"
-skill_dir="$HOME/.agents/skills/ableton-ear"
-test -e "$skill_dir" || ln -s "$PWD" "$skill_dir"
+(
+  skill_dir="$HOME/.agents/skills/ableton-ear"
+  if [ ! -f SKILL.md ] || [ ! -f scripts/codex.mjs ]; then
+    echo "Run this from the updated ableton-ear repository root." >&2
+    exit 1
+  elif [ "$skill_dir" -ef "$PWD" ]; then
+    echo "This checkout is already installed."
+  elif [ -L "$skill_dir" ] || [ -e "$skill_dir" ]; then
+    ls -ld "$skill_dir" >&2
+    echo "Move the existing entry aside before installing this checkout." >&2
+    exit 1
+  else
+    mkdir -p "$HOME/.agents/skills" && ln -s "$PWD" "$skill_dir"
+  fi
+)
 ```
+
+If the installer shows an old or broken link, move the link itself to a backup location outside the skills folder and rerun the block. If it shows a regular file or directory, check for local changes and back it up before moving it.
 
 Select GPT-6.3 Astra in a Codex session with `node_repl` audio input. Try one of these requests.
 
@@ -31,8 +45,8 @@ An A/B comparison means listening to the same passage before (A) and after (B) a
 
 1. Use Producer Pal to select the tracks and section to audition, then start playback.
 2. Capture the baseline as a WAV file and note the original value of the setting you want to try.
-3. Apply one change with Producer Pal and capture the same passage again.
-4. Listen to the two recordings and keep the change if it is an audible improvement. Otherwise restore the original value through Producer Pal, then restore the audition settings. [Agent instructions](SKILL.md#run-an-ab-edit-loop)
+3. Check that the original value still holds, apply one change with Producer Pal, verify it and capture the same passage again.
+4. Keep the change if the audio clearly improves. Otherwise restore the original value only if the agent can verify its change is still in place. On a conflict, leave the parameter untouched and report it. Always restore the playback, loop and solo settings used for auditioning, even when keeping the edit. [Agent instructions](SKILL.md#run-an-ab-edit-loop)
 
 The recorder uses macOS Core Audio Process Tap. It captures Live's audio without a virtual audio driver or changes to the Live Set for recording. [Apple's Core Audio Tap documentation](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)
 
@@ -97,7 +111,7 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "Check the timing and 
 
 The default model is `gemini-4-hydrogen`. Use `--model` to select another model and `--output` to save a WAV when capturing live audio. [Gemini audio input guide](https://aistudio.google.com/docs/audio)
 
-For an A/B comparison, send two captures of the same passage and name the audible goal. The helper prints a JSON verdict. The agent uses `keep` to retain the change and restores the saved value with Producer Pal after `revert`, `inconclusive`, or a comparison error.
+For an A/B comparison, send two captures of the same passage and name the audible goal. The helper prints a JSON verdict. The agent follows the [same checks](SKILL.md#run-an-ab-edit-loop) before keeping the change on `keep` or restoring the saved value on `revert`, `inconclusive` or a comparison error.
 
 ```sh
 python3 ./scripts/listen.py --compare ./before.wav ./after.wav \

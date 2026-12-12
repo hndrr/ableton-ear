@@ -9,7 +9,7 @@ For feedback, listen and report what you hear. Only make production changes when
 
 - **Existing WAVs** — skip Live setup. Resolve paths relative to the user's project before changing directories. For two files, use the user's order and compare the same phrase without changing either file.
 - **Live playback** — [record the section](#audition-a-section), then listen. If Live is already playing the requested mix, capture it without changing transport or solos.
-- **Requested Live edit** — [compare before and after](#run-an-ab-edit-loop) and restore a rejected change.
+- **Requested Live edit** — [compare before and after](#run-an-ab-edit-loop). Restore a rejected change only if you can verify it is still yours.
 
 ## Listen in Codex with GPT-6.3 Astra
 
@@ -61,17 +61,26 @@ Recording Live requires macOS 14.2 or later and system audio recording permissio
 
 A is the sound before the edit. B is the same passage after the edit. Before editing, confirm that the session can listen to two WAVs directly or is set up for the Gemini comparison below. In Codex, run `nodeRepl.write(typeof nodeRepl.emitAudio === "function")` in `node_repl` to check audio support. If neither route is available, explain the limitation and skip the edit. Run the restoration and cleanup in step 5 on every exit.
 
+Tell the user which parameter you will try and ask them to leave it untouched until cleanup finishes. Each check and write is a separate operation. Both the trial and the restore can overwrite an edit made between the last check and the write. A later read cannot reveal an edit that was overwritten.
+
 1. **Define the goal and save the state.** Choose one audible goal and one reversible track mixer or device parameter change. Read and save the original value and its stable Producer Pal target ID with `ppal-read-track` (include `mixer`) or `ppal-read-device` (include `params` and `param-values`, as supported). Use a parameter free of Arrangement automation and save the transport and solo settings you will change.
 2. **Record A.** Play a short Arrangement loop containing the target material. Reuse a matching loop or read its original bounds and enabled state before changing it, using Producer Pal's Direct Live API when available. Start from the loop start and capture at least two complete passes so a late recorder start still captures the intended material. If you cannot read or reuse the loop, preserve the loop settings and start both takes from the same pre-roll position. Verify from audible cues that both takes contain the target phrase. Use the recorder command above with the chosen duration and save A as `before.wav` in a fresh temporary directory. Confirm it contains audible audio and stop the test playback before editing.
-3. **Apply one candidate.** Use the matching `ppal-update-track` or `ppal-update-device` call, addressed by the saved ID. Read the target back and remember the value that actually landed. If the baseline value still holds, end that trial. Replay the same passage from the same start with the same solo settings and recording duration, then save the new audio as `after.wav`. Stop the test playback when the capture finishes.
+3. **Apply one candidate.**
+   - Choose the exact candidate value. Immediately before writing, reread the saved parameter by ID. If the read fails or the value differs from the baseline, report the conflict and go to cleanup without writing.
+   - Use `ppal-update-track` or `ppal-update-device` on that ID. Check that the write response confirms the requested value for that parameter. A missing value counts only when the [documented response for that version](https://producer-pal.org/guide/migration#write-results-say-less-in-2-4) unambiguously means the request succeeded as sent. A subsequent read alone cannot identify who made the change.
+   - Read the parameter back. If it is already at the baseline, end the trial. If the write is uncertain, the read fails or the value differs from the confirmed candidate, leave the current value untouched, report the conflict and stop the trial. Never adopt an unexpected readback as the candidate.
+   - Once confirmed, replay the same passage from the same start with the same solo settings and recording duration. Save `after.wav` and stop the test playback.
 4. **Compare the actual audio.** In Codex, pass `before.wav` and `after.wav` together to `emitWavs` in that order. For Gemini, use the comparison command below. Judge the same musical content against the goal, account for overall loudness, and listen for regressions. If either recording is missing, silent or from a different phrase, the comparison is inconclusive.
-5. **Keep or restore.** Read the target again before acting on the verdict. Keep the candidate only when the audio clearly improved the goal without a meaningful regression. For a tie, regression, unusable capture, uncertain verdict, or tool failure after the edit, restore the saved value with the same targeted Producer Pal update and verify it with a read. If it is already at the baseline, it needs no write. If another edit changed the target after the candidate was read, preserve that value and report the conflict. On an unclear write outcome, use the readback to establish whether your candidate landed before restoring. Report any restoration you cannot verify. Restore the transport and solo settings changed for auditioning, including on failure.
+5. **Keep or restore, then clean up.**
+   - If step 3 did not confirm your candidate, skip directly to cleanup. Otherwise, reread the parameter by ID immediately before acting. If it is back at the baseline, go to cleanup without writing. If the read fails or shows any other unexpected value, leave the parameter untouched, report the conflict and go to cleanup.
+   - Proceed only if the confirmed candidate is still in place. Keep it for a clear audible improvement without a meaningful regression. For a tie, regression, uncertain verdict, unusable capture or tool failure, restore the baseline with the same targeted update. Verify the restored value with a read and report any unverified restoration. This check cannot detect a concurrent edit overwritten during restoration.
+   - On every exit, including conflicts, failure and successful edits, restore the transport, loop and solo settings changed for auditioning.
 
-Repeat with a fresh baseline if another candidate would help. Stop when the goal is met or the comparison gives no clear next edit. Report what was tried, what changed audibly, and whether you kept or restored the change.
+Repeat with a fresh baseline only if another candidate would help. Stop on a conflict or unverified restoration, when the goal is met or when there is no clear next edit. Report what you tried, what changed audibly and which settings you kept, restored or left untouched.
 
 ### Compare through Gemini
 
-The command sends both WAVs together and prints a JSON object with a `verdict` and an audible `reason`. `keep` supports keeping the change. `revert`, `inconclusive`, or a failed command require the restore step.
+The command sends both WAVs together and prints a JSON object with a `verdict` and an audible `reason`. For `keep`, follow step 5 to keep the change. For `revert`, `inconclusive` or a failed command, follow the same step to check whether it is safe to restore.
 
 ```bash
 python3 ./scripts/listen.py --compare /path/to/before.wav /path/to/after.wav \
