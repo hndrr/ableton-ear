@@ -113,14 +113,18 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "Check the timing and 
 
 The default model is `gemini-4-hydrogen`. Use `--model` to select another model and `--output` to save a WAV when capturing live audio. [Gemini audio input guide](https://aistudio.google.com/docs/audio)
 
-For an A/B comparison, send two captures of the same passage and name the audible goal. Recording options (`--duration`, `--output`, `--process`, `--all`) cannot be used with `--compare`. The helper prints a JSON verdict. The agent follows the [same checks](SKILL.md#run-an-ab-edit-loop) before keeping the change on `keep` or restoring the saved value on `revert`, `inconclusive` or a comparison error.
+Recording options (`--duration`, `--output`, `--process`, `--all`) cannot be used with `--file` or `--compare`. For a single clip, the helper prints any available DSP measurements before requesting an assessment, so you can still see them if the request fails.
+
+For an A/B comparison, send two captures of the same passage and name the audible goal. The helper prints a JSON verdict. The agent follows the [same checks](SKILL.md#run-an-ab-edit-loop) before keeping the change on `keep` or restoring the saved value on `revert`, `inconclusive` or a comparison error.
 
 ```sh
 python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
   --goal "Make the kick more defined without losing bass weight."
 ```
 
-For large inputs the helper uploads recordings to the Gemini Files API. It waits up to 60 seconds per file for the `ACTIVE` state. If processing fails or times out, the helper stops before requesting an assessment. It requests deletion of all uploads even on failure. If deletion fails, check the warning on stderr for the file name.
+For both listening modes the helper sets [`store=False`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) to disable Gemini interaction history and sets a 180-second timeout on the assessment request.
+
+For large inputs the helper uploads recordings to the Gemini Files API. It polls for `ACTIVE` for up to 60 seconds per file, retrying temporary HTTP errors within that window. It accepts the last poll's result even if it arrives just after the deadline. If processing fails or times out, the helper skips the assessment. It requests deletion of all uploads even on failure. If deletion fails, check the warning on stderr for the file name.
 
 ## Run the tests
 

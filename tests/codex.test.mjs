@@ -54,6 +54,23 @@ test("accepts pipe WAVs with unknown lengths and padded metadata without alterin
   assert.deepEqual(await readFile(b), zeroSize);
 });
 
+test("repairs a RIFF size that includes the header only when all audio is present", async (t) => {
+  const { a, b, audio, repl } = await setup(t);
+  const wav = Buffer.from(second);
+  wav.writeUInt32LE(wav.length, 4);
+  await writeFile(b, wav.subarray(0, -1));
+  await assert.rejects(emitWavs(repl, a, b), /Truncated WAV/);
+  const unknownData = Buffer.from(wav);
+  unknownData.writeUInt32LE(0xffffffff, 40);
+  await writeFile(b, unknownData);
+  await assert.rejects(emitWavs(repl, a, b), /Truncated WAV/);
+  assert.deepEqual(audio, []);
+  await writeFile(b, wav);
+  await emitWavs(repl, b);
+  assert.deepEqual(audio, [second]);
+  assert.deepEqual(await readFile(b), wav);
+});
+
 test("unknown RIFF size does not excuse missing, truncated, empty or silent audio", async (t) => {
   const { a, b, audio, repl } = await setup(t);
   const wav = Buffer.from(second);

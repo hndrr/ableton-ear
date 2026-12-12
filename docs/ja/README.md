@@ -113,14 +113,18 @@ python3 ./scripts/listen.py --file ./capture.wav --prompt "ドラムとボーカ
 
 既定のモデルは `gemini-4-hydrogen` で、`--model` で切り替えられます。録音と試聴を一度に行う場合は `--output` で WAV を保存できます。[Gemini API の音声入力ガイド](https://aistudio.google.com/docs/audio)
 
-A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。`--compare` と録音用のオプション（`--duration`、`--output`、`--process`、`--all`）は併用できません。比較結果は JSON です。エージェントは[スキルの比較手順](skill.md#編集前後を聴き比べるab-比較)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
+録音用のオプション（`--duration`、`--output`、`--process`、`--all`）は、`--file` や `--compare` と併用できません。1 本だけ試聴する場合は、Gemini に評価を依頼する前に、取得できた DSP の計測値を表示します。評価に失敗しても計測値は確認できます。
+
+A/B 比較では、同じ区間の録音を 2 本と、音で確認したい狙いを渡します。比較結果は JSON です。エージェントは[スキルの比較手順](skill.md#編集前後を聴き比べるab-比較)で競合がないか確認したうえで、`keep` なら変更を残し、`revert`、`inconclusive`、または比較に失敗した場合は元の値に戻します。
 
 ```sh
 python3 ./scripts/listen.py --compare ./before.wav ./after.wav \
   --goal "Make the kick more defined without losing bass weight."
 ```
 
-大きな録音は Gemini Files API にアップロードし、ファイルごとに最大 60 秒間、`ACTIVE` になるのを待ちます。処理に失敗した場合や時間切れになった場合は、評価を依頼せずに終了します。成否にかかわらず、アップロードしたファイルはすべて削除をリクエストします。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
+単体試聴でも A/B 比較でも、Gemini のやり取りを履歴に保存しないよう [`store=False`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) を指定します。評価リクエストのタイムアウトは 180 秒です。
+
+大きな録音は Gemini Files API にアップロードし、ファイルごとに最大 60 秒間、状態が `ACTIVE` になったかを確認します。一時的な HTTP エラーが起きた場合は、期限内に再試行します。期限内に開始した最後の問い合わせは、応答が期限を過ぎても結果を使います。処理に失敗した場合や時間切れになった場合は、評価を依頼せずに終了します。成否にかかわらず、アップロードした全ファイルの削除をリクエストします。削除できなかった場合は、標準エラー出力の警告にファイル名が表示されます。
 
 ## 自動テスト
 

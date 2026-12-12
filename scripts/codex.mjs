@@ -53,8 +53,10 @@ async function readWav(path) {
   }
   // A pipe writer cannot seek back to fill in RIFF and data lengths.
   const size = wav.readUInt32LE(4);
-  const limit = size === 0 || size === UNKNOWN_SIZE ? wav.length : size + 8;
-  if (limit > wav.length) throw new Error(`Truncated WAV recording: ${path}`);
+  // Some writers include the eight-byte RIFF header in the declared size.
+  // Still require each chunk, in particular the complete data chunk, to fit.
+  const unknownSize = size === 0 || size === UNKNOWN_SIZE;
+  const limit = unknownSize ? wav.length : Math.min(size + 8, wav.length);
 
   let format;
   for (let offset = 12; offset + 8 <= limit;) {
@@ -73,10 +75,12 @@ async function readWav(path) {
         bits: wav.readUInt16LE(start + 14),
       };
     } else if (id === "data") {
+      if (!unknownSize && size + 8 > wav.length && length === UNKNOWN_SIZE) {
+        throw new Error(`Truncated WAV recording: ${path}`);
+      }
       checkSamples(wav, start, end, format, path);
-      // The audio decoder may drop a pipe WAV even when emitAudio accepts it.
-      // Finalize only the unknown lengths in this in-memory copy.
-      if (size === 0 || size === UNKNOWN_SIZE) wav.writeUInt32LE(limit - 8, 4);
+      // Repair lengths only in the in-memory copy sent to the audio decoder.
+      if (size !== limit - 8) wav.writeUInt32LE(limit - 8, 4);
       if (length === UNKNOWN_SIZE) wav.writeUInt32LE(end - start, offset + 4);
       return wav;
     }

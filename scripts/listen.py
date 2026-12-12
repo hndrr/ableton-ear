@@ -29,6 +29,8 @@ ANALYZE_PY = SCRIPT_DIR / "analyze.py"
 # Leave room for the SDK's JSON envelope and response schema.
 INLINE_BUDGET = 18 * 1024 * 1024
 FILE_READY_TIMEOUT_SECONDS = 60
+ASSESSMENT_TIMEOUT_SECONDS = 180
+RETRYABLE_FILE_STATUS_CODES = (408, 429, 500, 502, 503, 504)
 
 DEFAULT_PROMPT = (
     "Listen to the attached clip and give a concise assessment in English "
@@ -154,6 +156,10 @@ def fits_inline(parts: list[str | Path]) -> bool:
 class GeminiError(Exception):
     """An SDK call failed. Avoid printing request bodies or credentials."""
 
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def gemini_call(action, function, **kwargs):
     # Files and Interactions use different HTTP clients and exception types.
@@ -161,8 +167,11 @@ def gemini_call(action, function, **kwargs):
         return function(**kwargs)
     except Exception as error:
         code = getattr(error, "status_code", None) or getattr(error, "code", None)
-        status = f" HTTP {code}" if isinstance(code, int) else ""
-        raise GeminiError(f"Gemini {action} failed ({type(error).__name__}{status}).") from error
+        code = code if isinstance(code, int) else None
+        status = f" HTTP {code}" if code is not None else ""
+        raise GeminiError(
+            f"Gemini {action} failed ({type(error).__name__}{status}).", status_code=code
+        ) from error
 
 
 def delete_upload(client, name: str) -> None:
@@ -175,20 +184,32 @@ def delete_upload(client, name: str) -> None:
 def wait_for_active_file(client, uploaded):
     name = uploaded.name
     deadline = time.monotonic() + FILE_READY_TIMEOUT_SECONDS
-    while (remaining := deadline - time.monotonic()) > 0:
+    delay = 1
+    while True:
+        # Honor the result of the last poll even if it finished just past the deadline.
         if uploaded.state == "ACTIVE":
             return uploaded
         if uploaded.state == "FAILED":
             raise GeminiError(f"Gemini file processing FAILED for {name}.")
-        time.sleep(min(1, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(delay, remaining))
         # Limit each status request to the remaining processing budget.
         remaining_ms = int((deadline - time.monotonic()) * 1000)
         if remaining_ms <= 0:
             break
-        uploaded = gemini_call(
-            "file status check", client.files.get, name=name,
-            config={"http_options": {"timeout": remaining_ms, "retry_options": {"attempts": 1}}},
-        )
+        try:
+            uploaded = gemini_call(
+                "file status check", client.files.get, name=name,
+                config={"http_options": {"timeout": remaining_ms, "retry_options": {"attempts": 1}}},
+            )
+        except GeminiError as error:
+            if error.status_code not in RETRYABLE_FILE_STATUS_CODES:
+                raise
+            delay = min(delay * 2, 8)
+        else:
+            delay = 1
     raise GeminiError(f"Gemini file processing timed out after {FILE_READY_TIMEOUT_SECONDS}s for {name}.")
 
 
@@ -224,7 +245,10 @@ def request_gemini(model: str, parts: list[str | Path], *, compare: bool = False
             if isinstance(part, Path) else {"type": "text", "text": part}
             for part in parts
         ]
-        interaction = gemini_call("request", client.interactions.create, model=model, input=content, **options)
+        interaction = gemini_call(
+            "request", client.interactions.create, model=model, input=content,
+            store=False, timeout=ASSESSMENT_TIMEOUT_SECONDS, **options,
+        )
         if interaction.status != "completed":
             raise GeminiError("Gemini did not complete the request.")
         text = interaction.output_text
@@ -332,9 +356,11 @@ def main() -> None:
 
 
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
-    if args.compare:
+    if args.compare or args.file:
         if args.duration is not None or args.output is not None or args.process is not None or args.all:
-            parser.error("--compare cannot be used with --duration, --output, --process or --all")
+            mode = "--compare" if args.compare else "--file"
+            parser.error(f"{mode} cannot be used with --duration, --output, --process or --all")
+    if args.compare:
         if not args.goal or not args.goal.strip():
             parser.error("--compare requires a non-empty --goal")
         if args.prompt is not None:
@@ -365,12 +391,12 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             capture_live_audio(audio_path, duration, process, args.all)
 
         dsp_summary = "" if args.no_dsp else run_dsp_analysis(audio_path)
-        prompt = args.prompt if args.prompt is not None else DEFAULT_PROMPT
-        critique = ask_gemini(audio_path, prompt, args.model, dsp_summary)
         if dsp_summary:
             print("\n--- DSP Analysis ---")
-            print(dsp_summary)
+            print(dsp_summary, flush=True)
 
+        prompt = args.prompt if args.prompt is not None else DEFAULT_PROMPT
+        critique = ask_gemini(audio_path, prompt, args.model, dsp_summary)
         print(f"\n--- Listening with {args.model} ---")
         print(critique)
     finally:

@@ -67,6 +67,8 @@ class ListenTest(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), response)
         client.interactions.create.assert_called_once()
         request = client.interactions.create.call_args.kwargs
+        self.assertIs(request["store"], False)
+        self.assertEqual(request["timeout"], 180)
         self.assertEqual(request["response_format"]["mime_type"], "application/json")
         self.assertIn("Hear more kick definition", request["input"][0]["text"])
         self.assertIn("baseline", request["input"][1]["text"])
@@ -87,6 +89,8 @@ class ListenTest(unittest.TestCase):
         with patch.object(listen, "gemini_client", return_value=client), patch.object(listen, "INLINE_BUDGET", budget):
             self.assertEqual(listen.ask_gemini(self.before, prompt, "test", ""), "Clear kick.")
             request = client.interactions.create.call_args.kwargs
+            self.assertIs(request["store"], False)
+            self.assertEqual(request["timeout"], 180)
             self.assertEqual(request["input"][1]["data"], encoded)
             self.assertNotIn("response_format", request)
             client.files.upload.assert_not_called()
@@ -117,6 +121,27 @@ class ListenTest(unittest.TestCase):
         self.assertNotIn("private response body", error)
         client.files.delete.assert_called_once_with(name="files/a")
 
+    def test_dsp_is_available_before_a_single_clip_request_times_out(self):
+        client = Mock()
+        with (
+            patch("sys.argv", ["listen.py", "--file", str(self.before)]),
+            patch.object(listen, "run_dsp_analysis", return_value="Peak: -3 dB"),
+            patch.object(listen, "gemini_client", return_value=client),
+            redirect_stdout(io.StringIO()) as output,
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            def timeout(**kwargs):
+                self.assertIn("Peak: -3 dB", output.getvalue())
+                raise TimeoutError("private details")
+
+            client.interactions.create.side_effect = timeout
+            with self.assertRaises(SystemExit) as exit_code:
+                listen.main()
+        self.assertEqual(exit_code.exception.code, 1)
+        self.assertIn("TimeoutError", errors.getvalue())
+        self.assertNotIn("private details", errors.getvalue())
+        self.assertNotIn("Listening with", output.getvalue())
+
     def test_default_capture_options_still_apply_outside_comparison_mode(self):
         with (
             patch("sys.argv", ["listen.py", "--no-dsp"]),
@@ -142,6 +167,7 @@ class ListenTest(unittest.TestCase):
         ):
             result = listen.compare_wavs(self.before, self.after, "Clear kick", "test", use_dsp=True)
         self.assertEqual(result, response)
+        self.assertIs(client.interactions.create.call_args.kwargs["store"], False)
         client.files.get.assert_not_called()
         content = client.interactions.create.call_args.kwargs["input"]
         for index, name, peak in [(1, "a", "-2"), (3, "b", "-5")]:
@@ -204,9 +230,10 @@ class ListenTest(unittest.TestCase):
         client.interactions.create.assert_not_called()
         client.files.delete.assert_called_once_with(name="files/a")
 
-    def test_active_response_after_deadline_is_not_used(self):
+    def test_accepts_active_response_from_last_poll_started_before_deadline(self):
         client = Mock()
         client.files.upload.return_value = self.upload("a", "PROCESSING")
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text="Clear.")
         with (
             patch.object(listen, "gemini_client", return_value=client),
             patch.object(listen, "INLINE_BUDGET", 1),
@@ -218,8 +245,68 @@ class ListenTest(unittest.TestCase):
 
             clock.monotonic.return_value = 0
             client.files.get.side_effect = late_response
+            self.assertEqual(listen.ask_gemini(self.before, "Listen", "test", ""), "Clear.")
+        client.files.get.assert_called_once()
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_retries_transient_status_errors_without_reuploading(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a", "PROCESSING")
+        limited, unavailable = RuntimeError(), RuntimeError()
+        limited.code = 429
+        unavailable.status_code = 503
+        client.files.get.side_effect = [limited, unavailable, self.upload("a")]
+        client.interactions.create.return_value = SimpleNamespace(status="completed", output_text="Clear.")
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen.time, "sleep"),
+        ):
+            self.assertEqual(listen.ask_gemini(self.before, "Listen", "test", ""), "Clear.")
+        self.assertEqual(client.files.get.call_count, 3)
+        client.files.upload.assert_called_once()
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_repeated_transient_errors_do_not_extend_file_deadline(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a", "PROCESSING")
+        unavailable = RuntimeError()
+        unavailable.code = 503
+        client.files.get.side_effect = unavailable
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen, "FILE_READY_TIMEOUT_SECONDS", 5),
+            patch.object(listen, "time") as clock,
+        ):
+            def advance(seconds):
+                clock.monotonic.return_value += seconds
+                self.assertLessEqual(clock.monotonic.return_value, 5)
+
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = advance
             error = self.cli_error(["--file", str(self.before), "--no-dsp"])
         self.assertIn("timed out", error)
+        budgets = [c.kwargs["config"]["http_options"]["timeout"] for c in client.files.get.call_args_list]
+        self.assertEqual(budgets, [4000, 2000])
+        client.interactions.create.assert_not_called()
+        client.files.delete.assert_called_once_with(name="files/a")
+
+    def test_permanent_status_error_is_not_retried(self):
+        client = Mock()
+        client.files.upload.return_value = self.upload("a", "PROCESSING")
+        denied = RuntimeError("private details")
+        denied.code = 403
+        client.files.get.side_effect = denied
+        with (
+            patch.object(listen, "gemini_client", return_value=client),
+            patch.object(listen, "INLINE_BUDGET", 1),
+            patch.object(listen.time, "sleep"),
+        ):
+            error = self.cli_error(["--file", str(self.before), "--no-dsp"])
+        self.assertIn("HTTP 403", error)
+        self.assertNotIn("private details", error)
+        client.files.get.assert_called_once()
         client.interactions.create.assert_not_called()
         client.files.delete.assert_called_once_with(name="files/a")
 
@@ -246,12 +333,15 @@ class ListenTest(unittest.TestCase):
         self.assertNotIn("private request details", error)
         self.assertEqual(client.files.delete.call_args_list, [call(name="files/b"), call(name="files/a")])
 
-    def test_invalid_comparison_options_are_rejected_before_capture_or_upload(self):
+    def test_invalid_file_and_comparison_options_are_rejected_before_capture_or_upload(self):
         invalid = [["--duration", "6"], ["--output", "out.wav"], ["--process", "ableton"], ["--all"]]
         with patch.object(listen, "gemini_client") as client, patch.object(listen, "capture_live_audio") as capture:
-            for option in invalid:
-                with self.subTest(option=option):
-                    self.assertIn(option[0], self.cli_error([*self.compare_args, *option], code=2))
+            for mode in [self.compare_args, ["--file", str(self.before), "--no-dsp"]]:
+                for option in invalid:
+                    with self.subTest(mode=mode[0], option=option):
+                        error = self.cli_error([*mode, *option], code=2)
+                        self.assertIn(mode[0], error)
+                        self.assertIn(option[0], error)
             self.assertIn("--goal requires --compare", self.cli_error(["--goal", "Clear kick"], code=2))
             client.assert_not_called()
             capture.assert_not_called()
